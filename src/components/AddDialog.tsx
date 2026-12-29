@@ -1,6 +1,6 @@
 import { Dialog } from '@base-ui/react/dialog'
 import { X } from 'lucide-react'
-import { IMPORT_FILES, type ImportMode } from '@/lib/documents'
+import { IMPORT_FILES, type ImportMode } from '@/lib/documents/demo-import'
 
 interface Props {
   open: boolean
@@ -64,7 +64,7 @@ export function AddDialog({ open, onOpenChange, onImport }: Props) {
             </button>
             <button
               type="button"
-              onClick={() => choose('simple')}
+              onClick={() => choose('rule')}
               className="rounded-md border border-rose bg-transparent p-4 text-left text-text transition-colors hover:bg-hover"
             >
               <span className="block text-[15px] font-bold">AI 없이 넣기</span>

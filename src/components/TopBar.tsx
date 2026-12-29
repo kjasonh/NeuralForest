@@ -48,7 +48,7 @@ export function TopBar({
       >
         <PanelLeft aria-hidden />
       </Button>
-      <h1 className="text-[15px] font-bold">문서 보관함</h1>
+      <h1 className="text-[15px] font-bold">NeuralForest</h1>
 
       <div role="group" aria-label="보기 전환" className="flex rounded-lg bg-raise p-0.5">
         {VIEWS.map((item) => (
@@ -69,7 +69,7 @@ export function TopBar({
 
       <div className="ml-auto flex items-center gap-3">
         <p className="hidden text-xs text-sub min-[1100px]:block">
-          <strong className="mr-1.5 font-semibold text-accent-text">체험판</strong>
+          <strong className="mr-1.5 font-semibold text-accent-text">개발용</strong>
           저장되지 않으며, 새로고침하면 사라집니다
         </p>
         <ThemeToggle theme={theme} onToggle={onToggleTheme} />

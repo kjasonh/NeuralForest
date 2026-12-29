@@ -6,24 +6,36 @@ import { DropOverlay } from '@/components/DropOverlay'
 import { FindPanel } from '@/components/FindPanel'
 import { GraphView } from '@/components/GraphView'
 import { InfoPanel } from '@/components/InfoPanel'
+import { NarrowNotice } from '@/components/NarrowNotice'
 import { Reader } from '@/components/Reader'
 import { StartScreen } from '@/components/StartScreen'
 import { StatusBar } from '@/components/StatusBar'
 import { Toast } from '@/components/Toast'
 import { TopBar, type View } from '@/components/TopBar'
-import { filterDocs, getRelated, getTagCounts, useDocumentStore } from '@/lib/documents'
+import { filterDocs, getRelated, getTagCounts } from '@/lib/documents/rules'
+import { useDocuments } from '@/lib/documents/use-documents'
 import { useTheme } from '@/lib/theme'
 
 export default function App() {
-  const store = useDocumentStore()
+  return (
+    <>
+      <div className="h-full max-[860px]:hidden">
+        <Workspace />
+      </div>
+      <NarrowNotice />
+    </>
+  )
+}
+
+function Workspace() {
+  const store = useDocuments()
   const { theme, toggleTheme } = useTheme()
 
-  const [started, setStarted] = useState(false)
   const [view, setView] = useState<View>('docs')
   const [leftOpen, setLeftOpen] = useState(true)
   const [rightOpen, setRightOpen] = useState(true)
   const [dialogOpen, setDialogOpen] = useState(false)
-  const [selectedId, setSelectedId] = useState(12)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [selectedTags, setSelectedTags] = useState<string[]>([])
 
@@ -36,8 +48,8 @@ export default function App() {
     [filtering, visibleDocs],
   )
 
-  const currentDoc = docs.find((d) => d.id === selectedId) ?? docs[0]
-  const related = useMemo(() => getRelated(docs, currentDoc.id), [docs, currentDoc.id])
+  const currentDoc = docs.find((d) => d.id === selectedId) ?? docs.at(0)
+  const related = useMemo(() => (currentDoc ? getRelated(docs, currentDoc.id) : []), [docs, currentDoc])
 
   const toggleTag = useCallback(
     (name: string) =>
@@ -50,8 +62,16 @@ export default function App() {
   }, [])
   const openDialog = useCallback(() => setDialogOpen(true), [])
 
-  if (!started) {
-    return <StartScreen theme={theme} onToggleTheme={toggleTheme} onStart={() => setStarted(true)} />
+  if (store.status !== 'ready' || !currentDoc) {
+    return (
+      <StartScreen
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onOpenSamples={store.open}
+        loading={store.status === 'loading'}
+        failed={store.status === 'error'}
+      />
+    )
   }
 
   return (
@@ -87,9 +107,7 @@ export default function App() {
 
         <main className="relative min-w-0 flex-1">
           {view === 'docs' ? (
-            <div className="thin-scroll h-full overflow-y-auto">
-              <Reader doc={currentDoc} />
-            </div>
+            <Reader doc={currentDoc} />
           ) : (
             <GraphView
               docs={docs}

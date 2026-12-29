@@ -1,7 +1,8 @@
 import { Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { FilterTagChip } from '@/components/TagChip'
-import { findSnippet, type Doc } from '@/lib/documents'
+import { findSnippet } from '@/lib/documents/rules'
+import type { Doc } from '@/lib/documents/types'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -13,8 +14,8 @@ interface Props {
   selectedTags: string[]
   onToggleTag: (name: string) => void
   onClearFilters: () => void
-  selectedId: number
-  onSelect: (id: number) => void
+  selectedId: string
+  onSelect: (id: string) => void
   className?: string
 }
 
@@ -98,12 +99,12 @@ export function FindPanel({
                 )}
               >
                 <span className="w-7 shrink-0 pt-0.5 text-[10px] font-semibold text-faint">
-                  {doc.format}
+                  {doc.type.toUpperCase()}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] leading-snug font-medium text-text">{doc.title}</span>
                   <span className="block truncate text-[11px] leading-snug text-faint">
-                    {doc.analyzing ? (
+                    {doc.status === 'analyzing' ? (
                       <span className="animate-[pulse-soft_1.4s_ease-in-out_infinite] text-accent-text">
                         AI가 태그를 붙이는 중
                       </span>

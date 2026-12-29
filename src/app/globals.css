@@ -3,6 +3,7 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
+  color-scheme: light;
   --bg: #ffffff;
   --side: #f7f5f6;
   --raise: #ffffff;
@@ -29,6 +30,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --bg: #1c1b1e;
   --side: #161518;
   --raise: #242327;

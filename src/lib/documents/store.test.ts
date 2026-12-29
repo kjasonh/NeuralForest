@@ -1,0 +1,53 @@
+import { expect, it, vi } from 'vitest'
+import { createMemoryStore } from './store'
+import type { Doc } from './types'
+
+const doc = (id: string, addedAt: string): Doc => ({
+  id,
+  title: id,
+  type: 'md',
+  file: '',
+  hash: id,
+  addedAt,
+  status: 'done',
+  tags: [],
+  pages: [''],
+})
+const older = doc('older', '2026-12-01T00:00:00Z')
+const newer = doc('newer', '2026-12-02T00:00:00Z')
+
+it('최근에 넣은 문서가 위에 온다 (FD-01)', async () => {
+  const store = createMemoryStore(async () => [older])
+  await store.add([newer])
+  expect((await store.list()).map((d) => d.id)).toEqual(['newer', 'older'])
+})
+
+it('처음 자료를 불러오지 못하면 다음에 다시 시도한다', async () => {
+  const load = vi.fn().mockRejectedValueOnce(new Error('끊김')).mockResolvedValue([older])
+  const store = createMemoryStore(load)
+  await expect(store.list()).rejects.toThrow('끊김')
+  expect(await store.list()).toHaveLength(1)
+  await store.list()
+  expect(load).toHaveBeenCalledTimes(2)
+})
+
+it('분석 중에 직접 붙인 태그가 분석 뒤에도 남는다 (TG-04)', async () => {
+  const store = createMemoryStore(async () => [{ ...older, status: 'analyzing' }])
+  await store.addTags('older', [{ name: '통계', source: 'manual' }])
+  await store.finishAnalysis('older', [
+    { name: '통계', source: 'ai' },
+    { name: '실험설계', source: 'ai' },
+  ])
+  const [result] = await store.list()
+  expect(result.status).toBe('done')
+  expect(result.tags).toEqual([
+    { name: '통계', source: 'manual' },
+    { name: '실험설계', source: 'ai' },
+  ])
+})
+
+it('태그를 지운다', async () => {
+  const store = createMemoryStore(async () => [{ ...older, tags: [{ name: '통계', source: 'ai' }] }])
+  await store.removeTag('older', '통계')
+  expect((await store.list())[0].tags).toEqual([])
+})

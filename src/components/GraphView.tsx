@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { Minus, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import type { Doc, DocLink } from '@/lib/documents'
+import type { Doc, DocLink } from '@/lib/documents/types'
+import { toGraphNodes } from '@/lib/graph-nodes'
 import type { Theme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 
@@ -14,12 +15,13 @@ interface Props {
   docs: Doc[]
   links: DocLink[]
   theme: Theme
-  currentId: number
-  matchedIds: Set<number> | null
-  onSelect: (id: number) => void
+  currentId: string
+  matchedIds: Set<string> | null
+  onSelect: (id: string) => void
 }
 
 export function GraphView({ docs, links, theme, currentId, matchedIds, onSelect }: Props) {
+  const nodes = useMemo(() => toGraphNodes(docs), [docs])
   const [showAll, setShowAll] = useState(false)
   const [percent, setPercent] = useState(100)
   const [zoomRequest, setZoomRequest] = useState<{ type: 'in' | 'out'; nonce: number } | null>(null)
@@ -30,7 +32,7 @@ export function GraphView({ docs, links, theme, currentId, matchedIds, onSelect 
   return (
     <div className="relative h-full overflow-hidden">
       <GraphCanvas
-        docs={docs}
+        nodes={nodes}
         links={links}
         theme={theme}
         currentId={currentId}

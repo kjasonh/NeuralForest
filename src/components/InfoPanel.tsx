@@ -1,19 +1,27 @@
 import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { TagChip } from '@/components/TagChip'
-import {
-  formatAddedAt,
-  TAG_KIND_LABEL,
-  TAG_KIND_ORDER,
-  type Doc,
-  type RelatedDoc,
-} from '@/lib/documents'
+import type { Doc, RelatedDoc, TagSource } from '@/lib/documents/types'
 import { cn } from '@/lib/utils'
+
+const TAG_GROUPS: { source: TagSource; label: string }[] = [
+  { source: 'ai', label: 'AI 태그' },
+  { source: 'rule', label: '간이 태그' },
+  { source: 'manual', label: '직접 붙인 태그' },
+]
+
+const formatAddedAt = (addedAt: string) =>
+  new Intl.DateTimeFormat('ko-KR', {
+    month: 'long',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(new Date(addedAt))
 
 interface Props {
   doc: Doc
   related: RelatedDoc[]
-  onSelect: (id: number) => void
+  onSelect: (id: string) => void
   onRemoveTag: (name: string) => void
   onAddTags: (raw: string) => void
   className?: string
@@ -28,9 +36,9 @@ export function InfoPanel({ doc, related, onSelect, onRemoveTag, onAddTags, clas
     setDraft('')
   }
 
-  const groups = TAG_KIND_ORDER.map((kind) => ({
-    kind,
-    tags: doc.tags.filter((t) => t.kind === kind),
+  const groups = TAG_GROUPS.map((group) => ({
+    ...group,
+    tags: doc.tags.filter((t) => t.source === group.source),
   })).filter((g) => g.tags.length > 0)
 
   return (
@@ -42,9 +50,9 @@ export function InfoPanel({ doc, related, onSelect, onRemoveTag, onAddTags, clas
         <h3 className="mb-3 text-[13px] font-semibold">문서 정보</h3>
         <dl className="grid grid-cols-[72px_1fr] gap-y-2 text-xs">
           <dt className="text-faint">형식</dt>
-          <dd>{doc.format === 'MD' ? 'MD' : 'PDF'}</dd>
+          <dd>{doc.type.toUpperCase()}</dd>
           <dt className="text-faint">추가한 시각</dt>
-          <dd>{formatAddedAt(doc)}</dd>
+          <dd>{formatAddedAt(doc.addedAt)}</dd>
         </dl>
       </section>
 
@@ -53,14 +61,14 @@ export function InfoPanel({ doc, related, onSelect, onRemoveTag, onAddTags, clas
         {groups.length === 0 && <p className="mb-3 text-xs text-sub">아직 붙은 태그가 없습니다.</p>}
         <div className="flex flex-col gap-3">
           {groups.map((group) => (
-            <div key={group.kind}>
-              <p className="mb-1.5 text-xs text-faint">{TAG_KIND_LABEL[group.kind]}</p>
+            <div key={group.source}>
+              <p className="mb-1.5 text-xs text-faint">{group.label}</p>
               <div className="flex flex-wrap gap-1.5">
                 {group.tags.map((tag) => (
                   <TagChip
                     key={tag.name}
                     name={tag.name}
-                    kind={tag.kind}
+                    source={tag.source}
                     onRemove={() => onRemoveTag(tag.name)}
                   />
                 ))}

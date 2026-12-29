@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ForceGraph2D, { type ForceGraphMethods } from 'react-force-graph-2d'
-import type { Doc, DocLink } from '@/lib/documents'
+import type { DocLink } from '@/lib/documents/types'
+import type { GraphNode, NodeTone } from '@/lib/graph-nodes'
 import type { Theme } from '@/lib/theme'
 
 interface GNode {
-  id: number
+  id: string
   title: string
+  tone?: NodeTone
   degree: number
   fx: number
   fy: number
@@ -14,8 +16,8 @@ interface GNode {
 }
 
 interface GLink {
-  source: number | GNode
-  target: number | GNode
+  source: string | GNode
+  target: string | GNode
   weight: number
 }
 
@@ -51,16 +53,16 @@ function readPalette(): Palette {
 
 const FONT = "'IBM Plex Sans KR', system-ui, sans-serif"
 const radiusOf = (degree: number) => 5 + degree * 1.8
-const endId = (end: number | GNode) => (typeof end === 'object' ? end.id : end)
+const endId = (end: string | GNode) => (typeof end === 'object' ? end.id : end)
 
 interface Props {
-  docs: Doc[]
+  nodes: GraphNode[]
   links: DocLink[]
   theme: Theme
-  currentId?: number
-  matchedIds?: Set<number> | null
+  currentId?: string
+  matchedIds?: Set<string> | null
   showAllLabels?: boolean
-  onSelect?: (id: number) => void
+  onSelect?: (id: string) => void
   /** 시작 화면 장식용: 움직이거나 눌러지지 않고, 이름표도 없습니다. */
   decorative?: boolean
   fitPadding?: number
@@ -69,7 +71,7 @@ interface Props {
 }
 
 export function GraphCanvas({
-  docs,
+  nodes: graphNodes,
   links,
   theme,
   currentId,
@@ -85,30 +87,31 @@ export function GraphCanvas({
   const graphRef = useRef<ForceGraphMethods<GNode, GLink> | undefined>(undefined)
   const fitZoom = useRef(0)
   const [size, setSize] = useState({ width: 0, height: 0 })
-  const [hoverId, setHoverId] = useState<number | null>(null)
+  const [hoverId, setHoverId] = useState<string | null>(null)
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- 테마가 바뀔 때 CSS 변수를 다시 읽습니다.
   const palette = useMemo(readPalette, [theme])
 
   const data = useMemo(() => {
-    const degree = new Map<number, number>()
+    const degree = new Map<string, number>()
     for (const link of links) {
       degree.set(link.source, (degree.get(link.source) ?? 0) + 1)
       degree.set(link.target, (degree.get(link.target) ?? 0) + 1)
     }
-    const nodes: GNode[] = docs.map((d) => ({
+    const nodes: GNode[] = graphNodes.map((d) => ({
       id: d.id,
       title: d.title,
+      tone: d.tone,
       degree: degree.get(d.id) ?? 0,
       fx: d.x,
       fy: d.y,
     }))
     const edges: GLink[] = links.map((l) => ({ source: l.source, target: l.target, weight: l.shared.length }))
     return { nodes, links: edges }
-  }, [docs, links])
+  }, [graphNodes, links])
 
   const relatedIds = useMemo(() => {
-    const set = new Set<number>()
+    const set = new Set<string>()
     for (const link of links) {
       if (link.source === currentId) set.add(link.target)
       if (link.target === currentId) set.add(link.source)
@@ -144,7 +147,7 @@ export function GraphCanvas({
     if (!wasFitted) return
     const timer = window.setTimeout(fit, 30)
     return () => window.clearTimeout(timer)
-  }, [size, fit, docs.length])
+  }, [size, fit, graphNodes.length])
 
   useEffect(() => {
     if (!zoomRequest) return
@@ -154,20 +157,6 @@ export function GraphCanvas({
     const clamped = Math.min(Math.max(next, fitZoom.current * 0.4), fitZoom.current * 5)
     graph.zoom(clamped, 200)
   }, [zoomRequest])
-
-  const decorColor = useCallback(
-    (id: number) => {
-      const map: Record<number, string> = {
-        12: palette.rose,
-        1: palette.pink,
-        6: palette.pink,
-        11: palette.peach,
-        10: palette.sage,
-      }
-      return map[id] ?? palette.node
-    },
-    [palette],
-  )
 
   const drawNode = useCallback(
     (node: GNode, ctx: CanvasRenderingContext2D, scale: number) => {
@@ -179,7 +168,7 @@ export function GraphCanvas({
       const dimmed = matchedIds !== null && !matchedIds.has(node.id)
 
       let color = palette.node
-      if (decorative) color = decorColor(node.id)
+      if (decorative) color = node.tone ? palette[node.tone] : palette.node
       else if (isCurrent) color = palette.rose
       else if (isRelated) color = palette.pink
 
@@ -205,7 +194,7 @@ export function GraphCanvas({
       }
       ctx.globalAlpha = 1
     },
-    [currentId, relatedIds, matchedIds, palette, decorative, decorColor, showAllLabels, hoverId],
+    [currentId, relatedIds, matchedIds, palette, decorative, showAllLabels, hoverId],
   )
 
   const paintPointerArea = useCallback((node: GNode, color: string, ctx: CanvasRenderingContext2D) => {
