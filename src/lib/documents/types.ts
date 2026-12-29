@@ -25,6 +25,11 @@ export interface Doc {
   pages: string[]
 }
 
+export interface TagCount {
+  name: string
+  count: number
+}
+
 export interface DocLink {
   source: string
   target: string

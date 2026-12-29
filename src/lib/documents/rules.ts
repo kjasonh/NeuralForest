@@ -1,10 +1,11 @@
-import type { Doc, DocLink, DocType, RelatedDoc, Snippet, Tag } from './types'
+import type { Doc, DocLink, DocType, RelatedDoc, Snippet, Tag, TagCount } from './types'
 
 /*
  * 화면과 저장 방식을 모르는 계산 규칙입니다. 규칙을 바꾸면 rules.test.ts도 함께 고칩니다.
  */
 
 const MAX_TAG_LENGTH = 20
+const COLLAPSED_TAGS = 10
 const SCAN_CHARS_PER_PAGE = 20
 
 export const plainText = (markdown: string) =>
@@ -76,7 +77,7 @@ export function getRelated(docs: Doc[], docId: string, limit = 5): RelatedDoc[] 
     .slice(0, limit)
 }
 
-export function getTagCounts(docs: Doc[]): { name: string; count: number }[] {
+export function getTagCounts(docs: Doc[]): TagCount[] {
   const counts = new Map<string, number>()
   for (const doc of docs) {
     for (const tag of doc.tags) counts.set(tag.name, (counts.get(tag.name) ?? 0) + 1)
@@ -84,6 +85,21 @@ export function getTagCounts(docs: Doc[]): { name: string; count: number }[] {
   return [...counts.entries()]
     .map(([name, count]) => ({ name, count }))
     .sort((a, b) => b.count - a.count)
+}
+
+/**
+ * 접었을 때 보여 줄 태그입니다. 많은 순서로 10개와, 그 밖에 골라 둔 태그입니다. (FD-07)
+ * 문서에서 모두 지워진 태그도 골라 두었으면 남겨, 조건을 풀 수 있게 합니다.
+ */
+export function listTags(counts: TagCount[], selected: string[], expanded: boolean) {
+  const known = new Set(counts.map((t) => t.name))
+  const gone = selected.filter((name) => !known.has(name)).map((name) => ({ name, count: 0 }))
+  const shown = counts.filter((t, i) => expanded || i < COLLAPSED_TAGS || selected.includes(t.name))
+  return {
+    tags: [...shown, ...gone],
+    hiddenCount: counts.length - shown.length,
+    canCollapse: expanded && counts.length > COLLAPSED_TAGS,
+  }
 }
 
 export function filterDocs(docs: Doc[], query: string, selectedTags: string[]): Doc[] {

@@ -9,7 +9,9 @@ export interface DocumentStore {
   /** 최근에 넣은 순서 */
   list(): Promise<Doc[]>
   add(docs: Doc[]): Promise<void>
+  /** 앱이 붙이는 태그(AI, 간이)는 지운 적이 있으면 건너뜁니다. 직접 붙이면 다시 붙습니다. */
   addTags(docId: string, tags: Tag[]): Promise<void>
+  /** 지운 이름을 기억해, 앱이 다시 붙이지 않게 합니다. (AI-03) */
   removeTag(docId: string, name: string): Promise<void>
   /** 분석이 끝난 문서에 태그를 붙입니다. 그사이 직접 붙인 태그는 남깁니다. */
   finishAnalysis(docId: string, tags: Tag[]): Promise<void>
@@ -18,6 +20,8 @@ export interface DocumentStore {
 export function createMemoryStore(loadInitial: () => Promise<Doc[]>): DocumentStore {
   let loading: Promise<void> | null = null
   let docs: Doc[] = []
+  // DB에서는 document_tags의 "지운 시각"이 됩니다.
+  const removed = new Map<string, Set<string>>()
 
   // 처음 한 번만 불러옵니다. 실패하면 다음에 다시 시도합니다.
   const ready = () => {
@@ -38,6 +42,13 @@ export function createMemoryStore(loadInitial: () => Promise<Doc[]>): DocumentSt
     docs = docs.map((d) => (d.id === docId ? change(d) : d))
   }
 
+  const attach = (doc: Doc, tags: Tag[]): Doc => {
+    const removedNames = removed.get(doc.id)
+    const allowed = tags.filter((t) => t.source === 'manual' || !removedNames?.has(t.name))
+    for (const tag of allowed) removedNames?.delete(tag.name)
+    return { ...doc, tags: mergeTags(doc.tags, allowed) }
+  }
+
   return {
     async list() {
       await ready()
@@ -47,10 +58,13 @@ export function createMemoryStore(loadInitial: () => Promise<Doc[]>): DocumentSt
       await ready()
       docs = sortByAddedAt([...added, ...docs])
     },
-    addTags: (docId, tags) => update(docId, (d) => ({ ...d, tags: mergeTags(d.tags, tags) })),
+    addTags: (docId, tags) => update(docId, (d) => attach(d, tags)),
     removeTag: (docId, name) =>
-      update(docId, (d) => ({ ...d, tags: d.tags.filter((t) => t.name !== name) })),
+      update(docId, (d) => {
+        removed.set(docId, (removed.get(docId) ?? new Set()).add(name))
+        return { ...d, tags: d.tags.filter((t) => t.name !== name) }
+      }),
     finishAnalysis: (docId, tags) =>
-      update(docId, (d) => ({ ...d, status: 'done', tags: mergeTags(d.tags, tags) })),
+      update(docId, (d) => ({ ...attach(d, tags), status: 'done' })),
   }
 }

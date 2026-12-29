@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { AddDialog } from '@/components/AddDialog'
 import { DropOverlay } from '@/components/DropOverlay'
+import { EmptyLibrary } from '@/components/EmptyLibrary'
 import { FindPanel } from '@/components/FindPanel'
 import { GraphView } from '@/components/GraphView'
 import { InfoPanel } from '@/components/InfoPanel'
@@ -62,7 +63,7 @@ function Workspace() {
   }, [])
   const openDialog = useCallback(() => setDialogOpen(true), [])
 
-  if (store.status !== 'ready' || !currentDoc) {
+  if (store.status !== 'ready') {
     return (
       <StartScreen
         theme={theme}
@@ -81,6 +82,7 @@ function Workspace() {
         onViewChange={setView}
         leftOpen={leftOpen}
         rightOpen={rightOpen}
+        hasRightPanel={view === 'docs' && currentDoc !== undefined}
         onToggleLeft={() => setLeftOpen((v) => !v)}
         onToggleRight={() => setRightOpen((v) => !v)}
         onAdd={openDialog}
@@ -99,14 +101,16 @@ function Workspace() {
             selectedTags={selectedTags}
             onToggleTag={toggleTag}
             onClearFilters={clearFilters}
-            selectedId={currentDoc.id}
+            selectedId={currentDoc?.id}
             onSelect={setSelectedId}
             className="max-md:absolute max-md:inset-y-12 max-md:bottom-7 max-md:z-20 max-md:shadow-none"
           />
         )}
 
         <main className="relative min-w-0 flex-1">
-          {view === 'docs' ? (
+          {!currentDoc ? (
+            <EmptyLibrary onAdd={openDialog} />
+          ) : view === 'docs' ? (
             <Reader doc={currentDoc} />
           ) : (
             <GraphView
@@ -120,7 +124,7 @@ function Workspace() {
           )}
         </main>
 
-        {view === 'docs' && rightOpen && (
+        {currentDoc && view === 'docs' && rightOpen && (
           <InfoPanel
             key={currentDoc.id}
             doc={currentDoc}

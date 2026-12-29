@@ -7,6 +7,7 @@ import {
   getRelated,
   getTagCounts,
   isScanned,
+  listTags,
   mergeTags,
   parseTagInput,
   sortByAddedAt,
@@ -80,6 +81,44 @@ describe('찾기', () => {
   })
 })
 
+describe('태그 목록 접기 (FD-07)', () => {
+  const counts = Array.from({ length: 12 }, (_, i) => ({ name: `태그${i + 1}`, count: 12 - i }))
+  const names = (selected: string[], expanded: boolean) =>
+    listTags(counts, selected, expanded).tags.map((t) => t.name)
+
+  it('12개면 10개만 보이고 2개가 접힌다', () => {
+    expect(names([], false)).toHaveLength(10)
+    expect(listTags(counts, [], false)).toMatchObject({ hiddenCount: 2, canCollapse: false })
+  })
+
+  it('골라 둔 태그는 접혀 있어도 보인다', () => {
+    expect(names(['태그12'], false)).toContain('태그12')
+    expect(listTags(counts, ['태그12'], false).hiddenCount).toBe(1)
+  })
+
+  it('펼치면 모두 보이고 접을 수 있다', () => {
+    expect(names([], true)).toHaveLength(12)
+    expect(listTags(counts, [], true)).toMatchObject({ hiddenCount: 0, canCollapse: true })
+  })
+
+  it('10개 이하면 접지 않는다', () => {
+    expect(listTags(counts.slice(0, 10), [], false)).toMatchObject({ hiddenCount: 0, canCollapse: false })
+  })
+
+  it('문서에서 모두 지워진 태그도 골라 두었으면 보인다', () => {
+    expect(listTags([], ['시험'], false).tags).toEqual([{ name: '시험', count: 0 }])
+  })
+})
+
+describe('빈 보관함', () => {
+  it('문서가 없어도 계산이 멈추지 않는다', () => {
+    expect(buildLinks([])).toEqual([])
+    expect(getRelated([], 'doc-1')).toEqual([])
+    expect(getTagCounts([])).toEqual([])
+    expect(filterDocs([], '통계', ['통계'])).toEqual([])
+  })
+})
+
 describe('스캔 문서 (FD-06)', () => {
   it('쪽당 평균 20자보다 적은 PDF만 스캔 문서로 본다', () => {
     expect(isScanned('pdf', ['가'.repeat(19)])).toBe(true)
@@ -96,6 +135,15 @@ describe('스캔 문서 (FD-06)', () => {
 })
 
 describe('태그', () => {
+  it('스캔 문서에 "통계"를 붙이면 통계 문서 4개와 이어진다 (TG-03)', () => {
+    const edited = docs.map((d): Doc =>
+      d.id === 'doc-13' ? { ...d, tags: [{ name: '통계', source: 'manual' }] } : d,
+    )
+    expect(buildLinks(edited)).toHaveLength(20)
+    expect(numbers(getRelated(edited, 'doc-13').map((r) => r.doc))).toEqual([1, 5, 6, 12])
+    expect(getTagCounts(edited)[0]).toEqual({ name: '통계', count: 5 })
+  })
+
   it('같은 이름은 하나만 남는다 (TG-02)', () => {
     const merged = mergeTags(
       [{ name: '통계', source: 'ai' }],

@@ -11,6 +11,8 @@ interface Props {
   onViewChange: (view: View) => void
   leftOpen: boolean
   rightOpen: boolean
+  /** 문서가 없으면 오른쪽 패널도 없습니다. */
+  hasRightPanel: boolean
   onToggleLeft: () => void
   onToggleRight: () => void
   onAdd: () => void
@@ -28,6 +30,7 @@ export function TopBar({
   onViewChange,
   leftOpen,
   rightOpen,
+  hasRightPanel,
   onToggleLeft,
   onToggleRight,
   onAdd,
@@ -80,7 +83,7 @@ export function TopBar({
           <Plus aria-hidden />
           문서 넣기
         </Button>
-        {view === 'docs' && (
+        {hasRightPanel && (
           <Button
             variant="ghost"
             className={iconButton}

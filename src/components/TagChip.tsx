@@ -1,4 +1,4 @@
-import { Pencil, Star, X } from 'lucide-react'
+import { Pencil, Sparkle, X } from 'lucide-react'
 import type { TagSource } from '@/lib/documents/types'
 import { cn } from '@/lib/utils'
 
@@ -30,7 +30,7 @@ export function FilterTagChip({ name, count, selected, onToggle }: FilterChipPro
 }
 
 const SOURCE_STYLE: Record<TagSource, string> = {
-  ai: 'border-transparent bg-selected text-accent-text',
+  ai: 'border-transparent bg-pink text-rose-ink dark:bg-selected dark:text-accent-text',
   rule: 'border-dashed border-faint bg-transparent text-sub',
   manual: 'border-mauve bg-transparent text-text',
 }
@@ -46,12 +46,12 @@ export function TagChip({ name, source, onRemove }: TagChipProps) {
   return (
     <span
       className={cn(
-        'inline-flex h-6 items-center gap-1 rounded-full border pr-1 pl-2.5 text-xs',
+        'inline-flex h-6 items-center gap-1 rounded-md border pr-1 pl-2 text-xs',
         SOURCE_STYLE[source],
-        !onRemove && 'pr-2.5',
+        !onRemove && 'pr-2',
       )}
     >
-      {source === 'ai' && <Star className="size-3 fill-current" aria-hidden />}
+      {source === 'ai' && <Sparkle className="size-3 fill-current" aria-hidden />}
       {source === 'manual' && <Pencil className="size-3" aria-hidden />}
       {name}
       {onRemove && (
@@ -59,7 +59,7 @@ export function TagChip({ name, source, onRemove }: TagChipProps) {
           type="button"
           onClick={onRemove}
           aria-label={`${name} 태그 지우기`}
-          className="inline-flex size-4 items-center justify-center rounded-full text-faint hover:bg-line hover:text-text"
+          className="inline-flex size-4 items-center justify-center rounded-full text-current hover:bg-line hover:text-text"
         >
           <X className="size-3" aria-hidden />
         </button>

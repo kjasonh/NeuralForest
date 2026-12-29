@@ -51,3 +51,22 @@ it('태그를 지운다', async () => {
   await store.removeTag('older', '통계')
   expect((await store.list())[0].tags).toEqual([])
 })
+
+it('지운 태그를 앱이 다시 붙이지 않는다 (AI-03)', async () => {
+  const store = createMemoryStore(async () => [{ ...older, tags: [{ name: '통계', source: 'ai' }] }, newer])
+  await store.removeTag('older', '통계')
+  await store.addTags('older', [{ name: '통계', source: 'rule' }])
+  await store.finishAnalysis('older', [{ name: '통계', source: 'ai' }])
+  await store.addTags('newer', [{ name: '통계', source: 'rule' }])
+  const [first, second] = await store.list()
+  expect(second.tags).toEqual([])
+  // 다른 문서에는 그대로 붙습니다.
+  expect(first.tags).toHaveLength(1)
+})
+
+it('지운 태그도 직접 붙이면 다시 붙는다', async () => {
+  const store = createMemoryStore(async () => [{ ...older, tags: [{ name: '통계', source: 'ai' }] }])
+  await store.removeTag('older', '통계')
+  await store.addTags('older', [{ name: '통계', source: 'manual' }])
+  expect((await store.list())[0].tags).toEqual([{ name: '통계', source: 'manual' }])
+})

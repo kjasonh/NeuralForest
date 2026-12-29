@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { TagChip } from '@/components/TagChip'
 import type { Doc, RelatedDoc, TagSource } from '@/lib/documents/types'
@@ -29,6 +29,7 @@ interface Props {
 
 export function InfoPanel({ doc, related, onSelect, onRemoveTag, onAddTags, className }: Props) {
   const [draft, setDraft] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -58,7 +59,15 @@ export function InfoPanel({ doc, related, onSelect, onRemoveTag, onAddTags, clas
 
       <section className="border-b border-line p-4">
         <h3 className="mb-3 text-[13px] font-semibold">태그</h3>
-        {groups.length === 0 && <p className="mb-3 text-xs text-sub">아직 붙은 태그가 없습니다.</p>}
+        {groups.length === 0 &&
+          (doc.status === 'analyzing' ? (
+            <p className="mb-3 text-xs text-accent-text">분석 중</p>
+          ) : (
+            <p className="mb-3 text-xs leading-relaxed text-sub">
+              <strong className="block font-semibold text-text">태그 없음</strong>
+              아래에 직접 붙이면 관련 문서가 이어집니다.
+            </p>
+          ))}
         <div className="flex flex-col gap-3">
           {groups.map((group) => (
             <div key={group.source}>
@@ -69,7 +78,11 @@ export function InfoPanel({ doc, related, onSelect, onRemoveTag, onAddTags, clas
                     key={tag.name}
                     name={tag.name}
                     source={tag.source}
-                    onRemove={() => onRemoveTag(tag.name)}
+                    onRemove={() => {
+                      onRemoveTag(tag.name)
+                      // 누른 버튼이 사라지므로 키보드 위치를 입력창으로 옮깁니다.
+                      inputRef.current?.focus()
+                    }}
                   />
                 ))}
               </div>
@@ -80,6 +93,7 @@ export function InfoPanel({ doc, related, onSelect, onRemoveTag, onAddTags, clas
           <label className="min-w-0 flex-1">
             <span className="sr-only">태그 직접 붙이기</span>
             <input
+              ref={inputRef}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               maxLength={60}
