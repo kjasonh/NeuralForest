@@ -54,6 +54,24 @@ describe('연결과 관련 문서', () => {
   })
 })
 
+describe('선 (GR-01)', () => {
+  it('태그 종류를 가리지 않고, 겹치는 태그를 모두 센다', () => {
+    const tagged = (id: string, source: 'ai' | 'rule' | 'manual'): Doc => ({
+      ...docs[0],
+      id,
+      tags: [
+        { name: '통계', source },
+        { name: '형법', source },
+      ],
+    })
+    expect(buildLinks([tagged('a', 'ai'), tagged('b', 'manual'), tagged('c', 'rule')])).toEqual([
+      { source: 'a', target: 'b', shared: ['통계', '형법'] },
+      { source: 'a', target: 'c', shared: ['통계', '형법'] },
+      { source: 'b', target: 'c', shared: ['통계', '형법'] },
+    ])
+  })
+})
+
 describe('찾기', () => {
   it('고른 태그를 모두 가진 문서만 남긴다 (FD-03)', () => {
     expect(numbers(filterDocs(docs, '', ['통계', '실험설계']))).toEqual([6, 12])

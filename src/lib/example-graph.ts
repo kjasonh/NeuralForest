@@ -1,5 +1,5 @@
 import type { DocLink } from '@/lib/documents/types'
-import type { GraphNode } from '@/lib/graph-nodes'
+import type { GraphNode } from '@/lib/graph/types'
 
 /*
  * 시작 화면의 예시 그래프입니다.

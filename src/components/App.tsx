@@ -15,6 +15,7 @@ import { Toast } from '@/components/Toast'
 import { TopBar, type View } from '@/components/TopBar'
 import { filterDocs, getRelated, getTagCounts } from '@/lib/documents/rules'
 import { useDocuments } from '@/lib/documents/use-documents'
+import { createGraphLayout } from '@/lib/graph/layout'
 import { useTheme } from '@/lib/theme'
 
 export default function App() {
@@ -36,6 +37,8 @@ function Workspace() {
   const [leftOpen, setLeftOpen] = useState(true)
   const [rightOpen, setRightOpen] = useState(true)
   const [dialogOpen, setDialogOpen] = useState(false)
+  // 그래프를 닫아도 점의 자리를 기억합니다.
+  const [layout] = useState(createGraphLayout)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [selectedTags, setSelectedTags] = useState<string[]>([])
@@ -60,6 +63,10 @@ function Workspace() {
   const clearFilters = useCallback(() => {
     setQuery('')
     setSelectedTags([])
+  }, [])
+  const openFromGraph = useCallback((id: string) => {
+    setSelectedId(id)
+    setView('docs')
   }, [])
   const openDialog = useCallback(() => setDialogOpen(true), [])
 
@@ -116,10 +123,11 @@ function Workspace() {
             <GraphView
               docs={docs}
               links={links}
+              layout={layout}
               theme={theme}
               currentId={currentDoc.id}
               matchedIds={matchedIds}
-              onSelect={setSelectedId}
+              onOpen={openFromGraph}
             />
           )}
         </main>
