@@ -1,4 +1,4 @@
-import type { AnalysisState } from '@/lib/documents'
+import type { AnalysisState } from '@/lib/documents/use-documents'
 
 interface Props {
   docCount: number

@@ -3,27 +3,43 @@
 import { useCallback, useMemo, useState } from 'react'
 import { AddDialog } from '@/components/AddDialog'
 import { DropOverlay } from '@/components/DropOverlay'
+import { EmptyLibrary } from '@/components/EmptyLibrary'
 import { FindPanel } from '@/components/FindPanel'
 import { GraphView } from '@/components/GraphView'
 import { InfoPanel } from '@/components/InfoPanel'
+import { NarrowNotice } from '@/components/NarrowNotice'
 import { Reader } from '@/components/Reader'
 import { StartScreen } from '@/components/StartScreen'
 import { StatusBar } from '@/components/StatusBar'
 import { Toast } from '@/components/Toast'
 import { TopBar, type View } from '@/components/TopBar'
-import { filterDocs, getRelated, getTagCounts, useDocumentStore } from '@/lib/documents'
+import { filterDocs, getRelated, getTagCounts } from '@/lib/documents/rules'
+import { useDocuments } from '@/lib/documents/use-documents'
+import { createGraphLayout } from '@/lib/graph/layout'
 import { useTheme } from '@/lib/theme'
 
 export default function App() {
-  const store = useDocumentStore()
+  return (
+    <>
+      <div className="h-full max-[860px]:hidden">
+        <Workspace />
+      </div>
+      <NarrowNotice />
+    </>
+  )
+}
+
+function Workspace() {
+  const store = useDocuments()
   const { theme, toggleTheme } = useTheme()
 
-  const [started, setStarted] = useState(false)
   const [view, setView] = useState<View>('docs')
   const [leftOpen, setLeftOpen] = useState(true)
   const [rightOpen, setRightOpen] = useState(true)
   const [dialogOpen, setDialogOpen] = useState(false)
-  const [selectedId, setSelectedId] = useState(12)
+  // 그래프를 닫아도 점의 자리를 기억합니다.
+  const [layout] = useState(createGraphLayout)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [selectedTags, setSelectedTags] = useState<string[]>([])
 
@@ -36,8 +52,8 @@ export default function App() {
     [filtering, visibleDocs],
   )
 
-  const currentDoc = docs.find((d) => d.id === selectedId) ?? docs[0]
-  const related = useMemo(() => getRelated(docs, currentDoc.id), [docs, currentDoc.id])
+  const currentDoc = docs.find((d) => d.id === selectedId) ?? docs.at(0)
+  const related = useMemo(() => (currentDoc ? getRelated(docs, currentDoc.id) : []), [docs, currentDoc])
 
   const toggleTag = useCallback(
     (name: string) =>
@@ -48,10 +64,22 @@ export default function App() {
     setQuery('')
     setSelectedTags([])
   }, [])
+  const openFromGraph = useCallback((id: string) => {
+    setSelectedId(id)
+    setView('docs')
+  }, [])
   const openDialog = useCallback(() => setDialogOpen(true), [])
 
-  if (!started) {
-    return <StartScreen theme={theme} onToggleTheme={toggleTheme} onStart={() => setStarted(true)} />
+  if (store.status !== 'ready') {
+    return (
+      <StartScreen
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onOpenSamples={store.open}
+        loading={store.status === 'loading'}
+        failed={store.status === 'error'}
+      />
+    )
   }
 
   return (
@@ -61,6 +89,7 @@ export default function App() {
         onViewChange={setView}
         leftOpen={leftOpen}
         rightOpen={rightOpen}
+        hasRightPanel={view === 'docs' && currentDoc !== undefined}
         onToggleLeft={() => setLeftOpen((v) => !v)}
         onToggleRight={() => setRightOpen((v) => !v)}
         onAdd={openDialog}
@@ -79,30 +108,31 @@ export default function App() {
             selectedTags={selectedTags}
             onToggleTag={toggleTag}
             onClearFilters={clearFilters}
-            selectedId={currentDoc.id}
+            selectedId={currentDoc?.id}
             onSelect={setSelectedId}
             className="max-md:absolute max-md:inset-y-12 max-md:bottom-7 max-md:z-20 max-md:shadow-none"
           />
         )}
 
         <main className="relative min-w-0 flex-1">
-          {view === 'docs' ? (
-            <div className="thin-scroll h-full overflow-y-auto">
-              <Reader doc={currentDoc} />
-            </div>
+          {!currentDoc ? (
+            <EmptyLibrary onAdd={openDialog} />
+          ) : view === 'docs' ? (
+            <Reader doc={currentDoc} />
           ) : (
             <GraphView
               docs={docs}
               links={links}
+              layout={layout}
               theme={theme}
               currentId={currentDoc.id}
               matchedIds={matchedIds}
-              onSelect={setSelectedId}
+              onOpen={openFromGraph}
             />
           )}
         </main>
 
-        {view === 'docs' && rightOpen && (
+        {currentDoc && view === 'docs' && rightOpen && (
           <InfoPanel
             key={currentDoc.id}
             doc={currentDoc}

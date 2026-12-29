@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
-import { Minus, Plus } from 'lucide-react'
+import { Maximize, Minus, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import type { Doc, DocLink } from '@/lib/documents'
+import type { Doc, DocLink } from '@/lib/documents/types'
+import type { GraphLayout } from '@/lib/graph/layout'
+import type { ZoomRequest } from '@/components/GraphCanvas'
 import type { Theme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 
@@ -13,30 +15,38 @@ const GraphCanvas = dynamic(() => import('@/components/GraphCanvas').then((m) =>
 interface Props {
   docs: Doc[]
   links: DocLink[]
+  layout: GraphLayout
   theme: Theme
-  currentId: number
-  matchedIds: Set<number> | null
-  onSelect: (id: number) => void
+  currentId: string
+  matchedIds: Set<string> | null
+  onOpen: (id: string) => void
 }
 
-export function GraphView({ docs, links, theme, currentId, matchedIds, onSelect }: Props) {
+export function GraphView({ docs, links, layout, theme, currentId, matchedIds, onOpen }: Props) {
+  const nodes = useMemo(() => {
+    const positions = layout.update(
+      docs.map((d) => d.id),
+      links,
+    )
+    return docs.map(({ id, title }) => ({ id, title, ...(positions.get(id) ?? { x: 0, y: 0 }) }))
+  }, [docs, links, layout])
   const [showAll, setShowAll] = useState(false)
   const [percent, setPercent] = useState(100)
-  const [zoomRequest, setZoomRequest] = useState<{ type: 'in' | 'out'; nonce: number } | null>(null)
+  const [zoomRequest, setZoomRequest] = useState<ZoomRequest | null>(null)
 
-  const zoom = (type: 'in' | 'out') => setZoomRequest({ type, nonce: Date.now() })
+  const zoom = (type: ZoomRequest['type']) => setZoomRequest({ type, nonce: Date.now() })
   const stepButton = 'size-8 rounded-md border-transparent bg-transparent text-sub hover:bg-hover hover:text-text'
 
   return (
     <div className="relative h-full overflow-hidden">
       <GraphCanvas
-        docs={docs}
+        nodes={nodes}
         links={links}
         theme={theme}
         currentId={currentId}
         matchedIds={matchedIds}
         showAllLabels={showAll}
-        onSelect={onSelect}
+        onOpen={onOpen}
         zoomRequest={zoomRequest}
         onZoomChange={setPercent}
         fitPadding={110}
@@ -70,6 +80,15 @@ export function GraphView({ docs, links, theme, currentId, matchedIds, onSelect 
         </span>
         <Button variant="ghost" className={stepButton} onClick={() => zoom('in')} aria-label="확대">
           <Plus aria-hidden />
+        </Button>
+        <Button
+          variant="ghost"
+          className={stepButton}
+          onClick={() => zoom('fit')}
+          aria-label="화면에 맞추기"
+          title="화면에 맞추기"
+        >
+          <Maximize aria-hidden />
         </Button>
       </div>
     </div>

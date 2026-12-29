@@ -1,6 +1,8 @@
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useSyncExternalStore } from 'react'
 
 export type Theme = 'dark' | 'light'
+
+const THEME_COLOR: Record<Theme, string> = { dark: '#1C1B1E', light: '#FFFFFF' }
 
 function subscribe(onChange: () => void) {
   const observer = new MutationObserver(onChange)
@@ -14,12 +16,13 @@ const getServerSnapshot = (): Theme => 'dark'
 export function useTheme() {
   const theme = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
 
+  useEffect(() => {
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[theme])
+  }, [theme])
+
   const toggleTheme = useCallback(() => {
     const next: Theme = getSnapshot() === 'dark' ? 'light' : 'dark'
     document.documentElement.classList.toggle('dark', next === 'dark')
-    document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', next === 'dark' ? '#1C1B1E' : '#FFFFFF')
     try {
       localStorage.setItem('theme', next)
     } catch {

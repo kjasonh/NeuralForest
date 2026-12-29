@@ -1,5 +1,5 @@
 import { CircleCheck, TriangleAlert, X } from 'lucide-react'
-import type { ToastData } from '@/lib/documents'
+import type { ToastData } from '@/lib/documents/use-documents'
 
 interface Props {
   toast: ToastData | null

@@ -1,20 +1,22 @@
+import { useState } from 'react'
 import { Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { FilterTagChip } from '@/components/TagChip'
-import { findSnippet, type Doc } from '@/lib/documents'
+import { findSnippet, listTags } from '@/lib/documents/rules'
+import type { Doc, TagCount } from '@/lib/documents/types'
 import { cn } from '@/lib/utils'
 
 interface Props {
   allDocs: Doc[]
   docs: Doc[]
-  tagCounts: { name: string; count: number }[]
+  tagCounts: TagCount[]
   query: string
   onQueryChange: (query: string) => void
   selectedTags: string[]
   onToggleTag: (name: string) => void
   onClearFilters: () => void
-  selectedId: number
-  onSelect: (id: number) => void
+  selectedId: string | undefined
+  onSelect: (id: string) => void
   className?: string
 }
 
@@ -31,6 +33,8 @@ export function FindPanel({
   onSelect,
   className,
 }: Props) {
+  const [expanded, setExpanded] = useState(false)
+  const { tags, hiddenCount, canCollapse } = listTags(tagCounts, selectedTags, expanded)
   const filtering = query.trim() !== '' || selectedTags.length > 0
 
   return (
@@ -53,8 +57,12 @@ export function FindPanel({
             className="h-9 w-full rounded-md border border-line bg-raise pr-3 pl-9 text-[13px] text-text placeholder:text-faint focus-visible:border-rose focus-visible:outline-none"
           />
         </label>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="태그로 거르기">
-          {tagCounts.map((tag) => (
+        <div
+          className="thin-scroll flex max-h-[40vh] flex-wrap gap-1.5 overflow-y-auto p-0.5"
+          role="group"
+          aria-label="태그로 거르기"
+        >
+          {tags.map((tag) => (
             <FilterTagChip
               key={tag.name}
               name={tag.name}
@@ -63,14 +71,24 @@ export function FindPanel({
               onToggle={() => onToggleTag(tag.name)}
             />
           ))}
+          {(hiddenCount > 0 || canCollapse) && (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded((v) => !v)}
+              className="h-6 rounded-full px-2 text-xs text-accent-text hover:bg-hover"
+            >
+              {expanded ? '접기' : `더 보기 ${hiddenCount}`}
+            </button>
+          )}
         </div>
       </div>
 
       <div className="flex h-9 shrink-0 items-center justify-between px-4 text-xs text-sub">
         <span aria-live="polite">
-          문서 {filtering ? `${docs.length}/${allDocs.length}` : allDocs.length}
+          문서 {filtering ? `${docs.length} / ${allDocs.length}` : allDocs.length}
         </span>
-        {filtering && (
+        {filtering && docs.length > 0 && (
           <Button
             variant="ghost"
             onClick={onClearFilters}
@@ -98,12 +116,12 @@ export function FindPanel({
                 )}
               >
                 <span className="w-7 shrink-0 pt-0.5 text-[10px] font-semibold text-faint">
-                  {doc.format}
+                  {doc.type.toUpperCase()}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] leading-snug font-medium text-text">{doc.title}</span>
                   <span className="block truncate text-[11px] leading-snug text-faint">
-                    {doc.analyzing ? (
+                    {doc.status === 'analyzing' ? (
                       <span className="animate-[pulse-soft_1.4s_ease-in-out_infinite] text-accent-text">
                         AI가 태그를 붙이는 중
                       </span>
@@ -127,7 +145,20 @@ export function FindPanel({
         })}
         {docs.length === 0 && (
           <li className="px-3 py-8 text-center text-xs leading-relaxed text-sub">
-            조건에 맞는 문서가 없습니다.
+            {filtering ? (
+              <>
+                <p>찾는 문서가 없습니다</p>
+                <Button
+                  variant="outline"
+                  onClick={onClearFilters}
+                  className="mt-3 h-8 rounded-md border-line bg-transparent px-3 text-xs text-text hover:bg-hover"
+                >
+                  조건 지우기
+                </Button>
+              </>
+            ) : (
+              '아직 문서가 없습니다. PDF나 MD 파일을 끌어다 놓으세요'
+            )}
           </li>
         )}
       </ul>

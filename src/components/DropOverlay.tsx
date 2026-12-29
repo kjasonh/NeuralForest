@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { FileUp } from 'lucide-react'
 
-/** 파일을 끌어다 놓으면 넣기 창을 엽니다. 체험판이라 실제 파일은 읽지 않습니다. */
+/** 파일을 끌어다 놓으면 넣기 창을 엽니다. 페이즈 4까지는 실제 파일을 읽지 않습니다. */
 export function DropOverlay({ onDrop }: { onDrop: () => void }) {
   const [dragging, setDragging] = useState(false)
 
@@ -44,12 +44,12 @@ export function DropOverlay({ onDrop }: { onDrop: () => void }) {
 
   if (!dragging) return null
   return (
-    <div
-      aria-hidden
-      className="pointer-events-none fixed inset-3 z-50 flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-rose bg-bg/85 text-accent-text"
-    >
-      <FileUp className="size-8" />
-      <p className="text-base font-semibold">여기에 놓으면 문서를 넣을 수 있습니다</p>
+    // 화면 전체를 덮어, PDF 위에 놓아도 브라우저가 파일을 열지 않고 앱이 받게 합니다.
+    <div aria-hidden className="fixed inset-0 z-50 p-3">
+      <div className="flex h-full flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-rose bg-bg/85 text-accent-text">
+        <FileUp className="size-8" />
+        <p className="text-base font-semibold">여기에 놓으면 문서를 넣을 수 있습니다</p>
+      </div>
     </div>
   )
 }
