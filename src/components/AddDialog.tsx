@@ -2,7 +2,7 @@ import { Dialog } from '@base-ui/react/dialog'
 import { X } from 'lucide-react'
 import type { Availability } from '@/lib/ai/contract'
 import type { ImportMode } from '@/lib/documents/types'
-import type { ExcludeReason, ScreenedFiles } from '@/lib/import/files'
+import { MAX_FILE_MB, type ExcludeReason, type ScreenedFiles } from '@/lib/import/files'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -19,7 +19,7 @@ interface Props {
 const EXCLUDE_TEXT: Record<ExcludeReason, string> = {
   unsupported: '지원하지 않아 제외',
   duplicate: '이미 있어 건너뜀',
-  too_large: '20MB가 넘어 제외',
+  too_large: `${MAX_FILE_MB}MB가 넘어 제외`,
   too_many: '30개를 넘어 제외',
 }
 
@@ -66,7 +66,7 @@ export function AddDialog({ files, availability, persistent, onClose, onImport }
           <Dialog.Description className="py-4 text-[13px] leading-relaxed text-sub">
             {offersAi ? (
               <>
-                AI로 태그를 붙이면 문서 앞부분의 글자가 구글 제미나이로 전송됩니다. 무료 버전이라 구글이 제품 개선에
+                AI로 태그를 붙이면 문서 앞부분과 차례의 글자가 구글 제미나이로 전송됩니다. 무료 버전이라 구글이 제품 개선에
                 쓰고, 사람이 읽을 수도 있습니다.{' '}
                 <strong className="font-semibold text-text">
                   미공개 논문, 개인정보, 비밀 자료는 &apos;AI 없이 넣기&apos;를 고르세요.
@@ -90,7 +90,7 @@ export function AddDialog({ files, availability, persistent, onClose, onImport }
                 <span className="block text-[15px] font-bold">AI로 태그 붙이기</span>
                 <span className="mt-1 block text-xs">
                   {availability === 'ready'
-                    ? '앞부분 1만 자를 제미나이로 보냄'
+                    ? '앞부분과 차례 등 4천 자까지 제미나이로 보냄'
                     : availability === 'locked'
                       ? '로그인하면 쓸 수 있음'
                       : '쓸 수 있는지 확인하는 중'}

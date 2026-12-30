@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { importFiles, resumeAnalysis, retrySaves } from '@/lib/import/import-files'
 import { downloadOriginal, DriveError, trashOriginal, uploadOriginal } from '@/lib/drive/client'
-import { screenFiles } from '@/lib/import/files'
+import { MAX_BYTES, screenFiles } from '@/lib/import/files'
 import { toDriveFile } from '@/lib/drive/picker'
 import { createRemoteStore, splitPages } from './remote-store'
 import type { Doc, Tag } from './types'
@@ -157,7 +157,7 @@ describe('드라이브에서 넣기 (IN-09)', () => {
     vi.mocked(downloadOriginal)
       .mockRejectedValueOnce(new DriveError('failed'))
       .mockRejectedValueOnce(new DriveError('disconnected'))
-      .mockResolvedValueOnce(new Blob(['x'.repeat(20 * 1024 * 1024 + 1)]))
+      .mockResolvedValueOnce(new Blob([new Uint8Array(MAX_BYTES + 1)]))
       .mockResolvedValueOnce(new Blob([law]))
     const files = screenFiles([picked(1), picked(2), picked(3, 0), picked(4)])
     const result = await importFiles(createRemoteStore(), files, 'rule', quiet)

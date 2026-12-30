@@ -1,6 +1,6 @@
 import type { Attempt, StopReason } from '@/lib/ai/queue'
 import { buildRequest } from '@/lib/ai/queue'
-import type { TagRequest } from '@/lib/ai/contract'
+import { MAX_BATCH, type DocTags, type TagRequest } from '@/lib/ai/contract'
 import { excerptOf, getTagCounts, isScanned } from '@/lib/documents/rules'
 import { SaveError, type DocumentStore, type SaveFailure, type SaveInput } from '@/lib/documents/store'
 import { firstSentence } from '@/lib/documents/summary'
@@ -16,6 +16,8 @@ interface Progress {
   onChange(): Promise<void>
   /** 파일 하나를 태그까지 끝냈을 때 */
   onFileDone(): void
+  /** AI에 보낼 문서가 한 묶음 모였을 때. 없으면 결과의 aiIds에 모두 담습니다. */
+  onAiReady?(docIds: string[]): void
 }
 
 /** 문서 하나를 저장하는 데 필요한 것. 실패하면 그대로 다시 시도합니다. */
@@ -47,7 +49,13 @@ async function contentOf(item: Incoming): Promise<File> {
   }
 }
 
-/** 같은 묶음 안에서도 앞에 넣은 문서와 비교되도록 하나씩 넣습니다. 한 파일이 실패해도 나머지는 계속합니다. */
+/** 동시에 받고 읽는 파일 수. PDF마다 따로 읽으므로 함께 하면 빨라지고, 더 늘리면 메모리를 많이 씁니다. */
+const PARALLEL = 3
+
+/**
+ * 파일을 받고 글자를 뽑는 일은 몇 개씩 함께 하고, 중복 확인과 저장은 고른 순서대로 하나씩 합니다.
+ * 같은 묶음 안에서도 앞에 넣은 문서와 비교됩니다. 한 파일이 실패해도 나머지는 계속합니다.
+ */
 export async function importFiles(
   store: DocumentStore,
   { accepted, excluded: screened }: ScreenedFiles,
@@ -66,26 +74,31 @@ export async function importFiles(
     interrupted: 0,
   }
   const startedAt = Date.now()
+  const claimInOrder = createLine()
+  const saveInOrder = createLine()
 
-  for (const [index, item] of accepted.entries()) {
+  const importOne = async (item: Incoming, index: number) => {
+    const claim = claimInOrder()
+    const save = saveInOrder()
     try {
       const file = await contentOf(item)
       // 선택 창이 크기를 알려 주지 않은 파일입니다.
       if (file.size > MAX_BYTES) {
         excluded.push({ name: file.name, reason: 'too_large' })
         progress.onFileDone()
-        continue
+        return
       }
       const bytes = await file.arrayBuffer().catch(() => {
         throw new UnreadableFileError('broken')
       })
       const hash = await sha256(bytes)
+      await claim.turn
       // 저장하다 만 문서를 다시 넣으면 그 자리에 이어서 저장합니다.
       const same = (await store.list()).find((d) => d.hash === hash)
       if (same && !same.unsaved) {
         result.duplicates++
         progress.onFileDone()
-        continue
+        return
       }
       const opened = await openFile(file.name, bytes)
       const mime = typeOf(file.name) === 'pdf' ? 'application/pdf' : 'text/markdown'
@@ -110,6 +123,7 @@ export async function importFiles(
       doc.excerpt = excerptOf(doc.type, doc.pages)
       // 글자를 다 뽑기 전에 목록에 보여, 바로 열어 읽을 수 있게 합니다. (IN-06)
       await store.add([doc])
+      claim.done()
       await progress.onChange()
 
       const preview = await opened.readPreview()
@@ -119,14 +133,50 @@ export async function importFiles(
       }
       const linkTo = 'driveFileId' in item ? item.driveFileId : null
       const pages = opened.type === 'md' ? doc.pages : await opened.readPages()
+      await save.turn
       await saveAndTag(store, { docId: doc.id, title: doc.title, file, pages, mode, preview, linkTo }, result, progress)
+      // 나머지를 읽는 동안 AI가 먼저 시작할 수 있게 한 묶음이 차면 바로 넘깁니다.
+      if (progress.onAiReady && result.aiIds.length >= MAX_BATCH) progress.onAiReady(result.aiIds.splice(0, MAX_BATCH))
     } catch (error) {
       if (!(error instanceof UnreadableFileError)) throw error
       result.unreadable.push({ name: item.name, reason: error.reason })
       progress.onFileDone()
+    } finally {
+      claim.done()
+      save.done()
     }
   }
+
+  let next = 0
+  let stopped = false
+  const work = async () => {
+    while (!stopped && next < accepted.length) {
+      const index = next++
+      try {
+        await importOne(accepted[index], index)
+      } catch (error) {
+        stopped = true
+        throw error
+      }
+    }
+  }
+  // 하나가 멈춰도 하던 파일은 끝까지 마친 뒤에 알립니다.
+  const ended = await Promise.allSettled(Array.from({ length: PARALLEL }, work))
+  const failure = ended.find((end) => end.status === 'rejected')
+  if (failure) throw failure.reason
   return result
+}
+
+/** 부른 순서대로 차례(turn)가 오는 줄입니다. 앞사람이 done을 부르면 다음 차례가 됩니다. */
+function createLine() {
+  let last = Promise.resolve()
+  return () => {
+    const turn = last
+    let leave = () => {}
+    const left = new Promise<void>((resolve) => (leave = resolve))
+    last = turn.then(() => left)
+    return { turn, done: () => leave() }
+  }
 }
 
 /** 저장하지 못한 문서를 다시 저장합니다. (ST-08) */
@@ -222,7 +272,10 @@ export interface AiResult {
   interrupted: number
 }
 
-/** 문서를 하나씩 AI에 보내고, 안 되면 간이 태그를 붙입니다. (AI-07) */
+/**
+ * 문서를 몇 개씩 묶어 AI에 보냅니다. 묶음이 막히면 한 번 더, 빠진 문서는 하나씩 한 번 더 보내고, 그래도 안 되면 간이 태그를 붙입니다.
+ * 한 문서 때문에 묶음 전체가 막혀도 나머지는 태그를 받습니다. (AI-07)
+ */
 export async function analyzeWithAi(
   store: DocumentStore,
   tag: (makeRequest: () => Promise<TagRequest>) => Promise<Attempt>,
@@ -230,34 +283,60 @@ export async function analyzeWithAi(
   { onChange, onFileDone }: Progress,
 ): Promise<AiResult> {
   const result: AiResult = { failed: 0, stop: null, ruleIds: [], interrupted: 0 }
-  for (const id of docIds) {
-    const doc = (await store.list()).find((d) => d.id === id)
-    if (doc) {
-      const attempt: Attempt = result.stop
-        ? { stop: result.stop }
-        : await tag(async () => buildRequest(doc.pages, await knownTags(store)))
-      try {
-        if ('tags' in attempt) {
-          await store.saveAnalysis(
-            id,
-            { pages: doc.pages, status: 'done', summary: attempt.summary ?? firstSentence(doc.pages, 'done', doc.title) },
-            attempt.tags.map((name) => ({ name, source: 'ai' })),
-          )
-        } else {
-          if ('stop' in attempt) result.stop = attempt.stop
-          await finishWithRules(store, doc)
-          if (!('stop' in attempt)) result.failed++
-          result.ruleIds.push(id)
-        }
-      } catch {
-        result.interrupted++
-      }
-      await onChange()
+
+  /** 태그를 받은 문서는 저장하고, 받지 못한 문서를 돌려줍니다. */
+  const send = async (docs: Doc[]): Promise<Doc[]> => {
+    if (result.stop) return docs
+    const attempt = await tag(async () => buildRequest(docs.map((d) => d.pages), await knownTags(store)))
+    if ('stop' in attempt) result.stop = attempt.stop
+    if (!('results' in attempt)) return docs
+    const missing: Doc[] = []
+    for (const [i, doc] of docs.entries()) {
+      const answer = attempt.results[i]
+      if (answer) await finish(doc, () => saveAnswer(store, doc, answer))
+      else missing.push(doc)
     }
+    return missing
+  }
+
+  const finish = async (doc: Doc, save: () => Promise<void>) => {
+    try {
+      // 기다리는 동안 지운 문서입니다.
+      if ((await store.list()).some((d) => d.id === doc.id)) await save()
+    } catch {
+      result.interrupted++
+    }
+    await onChange()
     onFileDone()
+  }
+
+  for (let start = 0; start < docIds.length; start += MAX_BATCH) {
+    const ids = docIds.slice(start, start + MAX_BATCH)
+    const list = await store.list()
+    const docs = ids.flatMap((id) => list.find((d) => d.id === id) ?? [])
+    for (let gone = docs.length; gone < ids.length; gone++) onFileDone()
+    if (docs.length === 0) continue
+    let missing = await send(docs)
+    // 제미나이가 잠깐 바쁠 때가 많아, 모두 빠졌으면 묶음째로 한 번 더 보냅니다.
+    if (missing.length === docs.length) missing = await send(missing)
+    for (const doc of missing) {
+      if (docs.length > 1 && (await send([doc])).length === 0) continue
+      if (!result.stop) result.failed++
+      await finish(doc, async () => {
+        await finishWithRules(store, doc)
+        result.ruleIds.push(doc.id)
+      })
+    }
   }
   return result
 }
+
+const saveAnswer = (store: DocumentStore, { id, pages, title }: Doc, { tags, summary }: DocTags) =>
+  store.saveAnalysis(
+    id,
+    { pages, status: 'done', summary: summary ?? firstSentence(pages, 'done', title) },
+    tags.map((name) => ({ name, source: 'ai' })),
+  )
 
 /** 지금 쓰는 모든 태그(많이 쓰는 순서)와 처음에 고른 주제입니다. */
 async function knownTags(store: DocumentStore): Promise<string[]> {

@@ -17,7 +17,7 @@ beforeEach(() => {
   vi.stubEnv('VERCEL', '')
   vi.stubGlobal('fetch', gemini)
   vi.spyOn(console, 'warn').mockImplementation(() => {})
-  gemini.mockReset().mockImplementation(async () => Response.json(answer('{"tags":["통계"]}')))
+  gemini.mockReset().mockImplementation(async () => Response.json(answer('{"docs":[{"id":1,"tags":["통계"]}]}')))
 })
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -25,7 +25,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const good = { text: '본문', tags: ['통계'] }
+const good = { texts: ['본문'], tags: ['통계'] }
 function request(method: 'GET' | 'POST', body?: unknown, headers: Record<string, string> = {}) {
   return new NextRequest('http://localhost/api/tags', {
     method,
@@ -60,19 +60,22 @@ describe('막기 (개발 계획 3-1)', () => {
   })
 
   it('잘못된 요청은 하루 한도를 쓰지 않는다', async () => {
-    await refused(request('POST', { text: '' }), 400)
+    await refused(request('POST', { texts: [''] }), 400)
     expect(takeAiCall).not.toHaveBeenCalled()
   })
 
   it.each([
-    ['1만 자가 넘는 글자', { text: '가'.repeat(10_001), tags: [] }],
-    ['빈 글자', { text: ' ', tags: [] }],
-    ['501개의 태그', { text: '본문', tags: Array(501).fill('가') }],
-    ['21자 태그', { text: '본문', tags: ['가'.repeat(21)] }],
-    ['글자가 아닌 태그', { text: '본문', tags: [1] }],
-    ['태그 목록이 없음', { text: '본문' }],
+    ['4천 자가 넘는 글자', { texts: ['본문', '가'.repeat(4_001)], tags: [] }],
+    ['빈 글자', { texts: ['본문', ' '], tags: [] }],
+    ['문서 6개', { texts: Array(6).fill('본문'), tags: [] }],
+    ['문서가 없음', { texts: [], tags: [] }],
+    ['예전 모양', { text: '본문', tags: [] }],
+    ['501개의 태그', { texts: ['본문'], tags: Array(501).fill('가') }],
+    ['21자 태그', { texts: ['본문'], tags: ['가'.repeat(21)] }],
+    ['글자가 아닌 태그', { texts: ['본문'], tags: [1] }],
+    ['태그 목록이 없음', { texts: ['본문'] }],
     ['JSON이 아님', 'hello'],
-    ['너무 큰 요청', { text: '본문', tags: [], extra: 'x'.repeat(200_001) }],
+    ['너무 큰 요청', { texts: ['본문'], tags: [], extra: 'x'.repeat(200_001) }],
   ])('%s은(는) 거절한다', async (_, body) => refused(request('POST', body), 400))
 
   it.each(['DE', 'NO', 'CH', 'GB', 'RE'])('%s에서는 거절한다', async (country) => {
@@ -102,7 +105,7 @@ describe('GET /api/tags', () => {
 describe('POST /api/tags', () => {
   it('키는 헤더로만, 내용은 글자와 태그만 보낸다', async () => {
     const response = await POST(request('POST', { ...good, title: '비밀 제목' }))
-    expect(await response.json()).toEqual({ tags: ['통계'], summary: null })
+    expect(await response.json()).toEqual({ results: [{ tags: ['통계'], summary: null }] })
     const [url, init] = gemini.mock.calls[0]
     expect(String(url)).not.toContain('fake-gemini-key')
     expect(String(init!.body)).not.toContain('비밀 제목')
@@ -129,7 +132,17 @@ describe('POST /api/tags', () => {
 })
 
 describe('AI 답 확인 (AI-05)', () => {
-  const parse = (value: unknown, known: string[] = []) => parseAnswer(answer(JSON.stringify(value)), known)
+  const parseAll = (docs: unknown, count: number, known: string[] = []) =>
+    parseAnswer(answer(JSON.stringify({ docs })), count, known)
+  const parse = (value: object, known: string[] = []) => parseAll([{ id: 1, ...value }], 1, known)![0]
+
+  it('순서가 바뀌어도 번호로 맞추고, 빠지거나 겹치거나 틀린 문서만 버린다', () => {
+    const doc = (id: unknown, name: string) => ({ id, tags: [name], summary: '설명' })
+    const got = (name: string) => ({ tags: [name], summary: '설명' })
+    expect(parseAll([doc(3, '다'), doc(1, '가'), doc(9, '남')], 3)).toEqual([got('가'), null, got('다')])
+    expect(parseAll([doc(1, '가'), doc(1, '나'), doc(2, '가,나')], 2)).toEqual([null, null])
+    expect(parseAll('가', 1)).toBeNull()
+  })
 
   it('맞는 답은 다듬고, 이미 쓰는 태그의 표기를 따른다', () => {
     expect(parse({ tags: [' #통계 ', 'ai', '통계'] }, ['AI'])).toMatchObject({ tags: ['통계', 'AI'] })
@@ -149,12 +162,12 @@ describe('AI 답 확인 (AI-05)', () => {
     ['빈 태그', { tags: [' '] }],
     ['쉼표', { tags: ['가,나'] }],
     ['보이지 않는 글자', { tags: ['가\u202e나'] }],
-    ['다른 모양', ['가']],
+    ['다른 모양', { tags: '가' }],
   ])('%s인 답은 버린다', (_, value) => expect(parse(value)).toBeNull())
 
   it('중간에 끊긴 답은 버린다', () => {
-    expect(parseAnswer(answer('{"tags":["가"]}', 'MAX_TOKENS'), [])).toBeNull()
-    expect(parseAnswer({ promptFeedback: { blockReason: 'OTHER' } }, [])).toBeNull()
+    expect(parseAnswer(answer('{"docs":[{"id":1,"tags":["가"]}]}', 'MAX_TOKENS'), 1, [])).toBeNull()
+    expect(parseAnswer({ promptFeedback: { blockReason: 'OTHER' } }, 1, [])).toBeNull()
   })
 
   it('실패 이유를 네 가지로 나눈다', () => {

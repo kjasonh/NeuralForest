@@ -103,7 +103,12 @@ export function useDocuments() {
   )
   const notify = useCallback(
     (notice: Notice, action?: ToastData['action']) =>
-      setToasts((list) => [...list, { ...notice, action, id: ++lastToastId }]),
+      setToasts((list) =>
+        // 묶음마다 같은 이유로 멈추면 한 번만 알립니다.
+        !action && notice.tone === 'warn' && list.some((t) => !t.action && t.message === notice.message && t.details.join() === notice.details.join())
+          ? list
+          : [...list, { ...notice, action, id: ++lastToastId }],
+      ),
     [],
   )
   const dismissToast = useCallback((id: number) => setToasts((list) => list.filter((t) => t.id !== id)), [])
@@ -220,13 +225,16 @@ export function useDocuments() {
   const importDocuments = useCallback(
     (files: ScreenedFiles, mode: ImportMode) =>
       queueSaves(files.accepted.length, async (progress) => {
-        const result = await importFiles(store, files, mode, progress)
+        const result = await importFiles(store, files, mode, {
+          ...progress,
+          onAiReady: (docIds) => queueAi(docIds, progress),
+        })
         const notice = summarizeImport(result)
         // 모두 저장하지 못했으면 저장 실패 알림만 띄웁니다.
         if (notice.message) notify(notice)
         return result
       }),
-    [notify, queueSaves],
+    [notify, queueAi, queueSaves],
   )
 
   /** 지난번에 분석을 마치지 못한 문서를 이어서 합니다. 다른 창이 분석하고 있으면 그 창에 맡깁니다. */

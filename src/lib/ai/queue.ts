@@ -1,5 +1,6 @@
 import type { Answer, Failure } from './client'
-import { MAX_KNOWN_TAGS, MAX_TAG_LENGTH, MAX_TEXT, type TagRequest } from './contract'
+import { MAX_KNOWN_TAGS, MAX_TAG_LENGTH, MAX_TEXT, type TagRequest, type TagResults } from './contract'
+import { chooseText } from './excerpt'
 
 /** 보내는 간격. 분당 한도(15회)보다 느린 1분 10회입니다. (AI-04) */
 export const SEND_INTERVAL = 6_000
@@ -10,15 +11,14 @@ const STOPS = ['daily_limit', 'ip_limit', 'region', 'denied'] as const satisfies
 export type StopReason = (typeof STOPS)[number]
 const isStop = (failure: Failure): failure is StopReason => STOPS.some((stop) => stop === failure)
 
-export type Attempt = { tags: string[]; summary?: string | null } | { failed: true } | { stop: StopReason }
+export type Attempt = { results: TagResults } | { failed: true } | { stop: StopReason }
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-/** 문서 앞부분 1만 자와 태그 목록만 담습니다. 많이 쓰는 태그가 앞에 와야 합니다. (AI-01) */
-export function buildRequest(pages: string[], knownTags: string[]): TagRequest {
+/** 문서마다 고른 글자와 태그 목록만 담습니다. 많이 쓰는 태그가 앞에 와야 합니다. (AI-01) */
+export function buildRequest(docs: string[][], knownTags: string[]): TagRequest {
   return {
-    // 두 칸을 차지하는 글자가 끝에서 잘리면 버립니다.
-    text: pages.join('\n').slice(0, MAX_TEXT).replace(/[\uD800-\uDBFF]$/, ''),
+    texts: docs.map((pages) => chooseText(pages, MAX_TEXT)),
     tags: [...new Set(knownTags)].filter((name) => [...name].length <= MAX_TAG_LENGTH).slice(0, MAX_KNOWN_TAGS),
   }
 }
@@ -35,14 +35,14 @@ export function createTagger(send: (request: TagRequest) => Promise<Answer>) {
     return send(await makeRequest())
   }
 
-  /** 답이 없으면 바로, 분당 한도면 1분 뒤에 한 번만 더 보냅니다. (PRD 8장) */
+  /** 분당 한도에 걸리면 1분 뒤에 한 번만 더 보냅니다. 답이 없는 문서를 다시 보내는 일은 부르는 쪽이 합니다. */
   return async function tag(makeRequest: () => Promise<TagRequest>): Promise<Attempt> {
     let answer = await sendSpaced(makeRequest)
-    if ('failure' in answer && !isStop(answer.failure)) {
-      if (answer.failure === 'minute_limit') nextAt = Date.now() + MINUTE_LIMIT_WAIT
+    if ('failure' in answer && answer.failure === 'minute_limit') {
+      nextAt = Date.now() + MINUTE_LIMIT_WAIT
       answer = await sendSpaced(makeRequest)
     }
-    if ('tags' in answer) return answer
+    if ('results' in answer) return answer
     return isStop(answer.failure) ? { stop: answer.failure } : { failed: true }
   }
 }

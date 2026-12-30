@@ -1,6 +1,6 @@
 import type { StopReason } from '@/lib/ai/queue'
 import type { SaveFailure } from '@/lib/documents/store'
-import type { ExcludedFile, ExcludeReason } from './files'
+import { MAX_FILE_MB, type ExcludedFile, type ExcludeReason } from './files'
 import type { UnreadableReason } from './read'
 
 export interface ImportResult {
@@ -32,7 +32,7 @@ export function summarizeImport({ added, duplicates: same, excluded, unreadable 
     [added, `새 문서 ${added}개 추가`],
     [duplicates, `중복 ${duplicates}개 건너뜀`],
     [count('unsupported'), `지원하지 않는 파일 ${count('unsupported')}개 제외`],
-    [count('too_large'), `20MB가 넘는 파일 ${count('too_large')}개 제외`],
+    [count('too_large'), `${MAX_FILE_MB}MB가 넘는 파일 ${count('too_large')}개 제외`],
     [count('too_many'), `30개를 넘은 파일 ${count('too_many')}개 제외`],
     [unreadable.length, `읽을 수 없는 파일 ${unreadable.length}개 제외`],
   ]
