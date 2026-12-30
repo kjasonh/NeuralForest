@@ -52,7 +52,10 @@ export function StartScreen({ theme, onToggleTheme, onOpenSamples, onRetry, stat
         aria-hidden
         className="absolute inset-y-0 right-0 hidden w-[64%] md:block"
       >
-        <GraphCanvas nodes={EXAMPLE_NODES} links={EXAMPLE_LINKS} theme={theme} decorative fitPadding={70} />
+        {/* 로그인한 사람은 바로 보관함으로 가므로 장식을 받지 않습니다. */}
+        {status !== 'checking' && (
+          <GraphCanvas nodes={EXAMPLE_NODES} links={EXAMPLE_LINKS} theme={theme} decorative fitPadding={70} />
+        )}
       </div>
 
       <main className="relative z-10 flex h-full flex-col justify-center px-6 sm:px-12 lg:pl-[101px]">
@@ -104,6 +107,7 @@ export function StartScreen({ theme, onToggleTheme, onOpenSamples, onRetry, stat
           </ul>
           <Link
             href="/privacy"
+            prefetch={false}
             className="mt-4 inline-block text-[13px] text-accent-text underline underline-offset-4"
           >
             개인정보 안내

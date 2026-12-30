@@ -1,7 +1,16 @@
 import type { Metadata, Viewport } from 'next'
+import { IBM_Plex_Sans_KR } from 'next/font/google'
 import type { ReactNode } from 'react'
 import { INITIAL_THEME_SCRIPT } from '@/lib/theme-script'
 import './globals.css'
+
+// 글꼴도 우리 주소에서 받습니다. 한글은 조각이 많아 미리 받지 않고, 화면에 쓰인 글자의 조각만 받습니다.
+const plex = IBM_Plex_Sans_KR({
+  weight: ['400', '500', '600', '700'],
+  preload: false,
+  adjustFontFallback: false,
+  variable: '--font-plex',
+})
 
 export const metadata: Metadata = {
   title: 'NeuralForest',
@@ -18,16 +27,9 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="ko" className="dark" suppressHydrationWarning>
+    <html lang="ko" className={`dark ${plex.variable}`} suppressHydrationWarning>
       <head>
-        {/* 글꼴을 기다리지 않도록 맨 앞에 둡니다. */}
         <script dangerouslySetInnerHTML={{ __html: INITIAL_THEME_SCRIPT }} />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap"
-          rel="stylesheet"
-        />
       </head>
       <body>{children}</body>
     </html>

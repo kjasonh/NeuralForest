@@ -456,3 +456,9 @@ export async function userEmail(query: Query, userId: string): Promise<string | 
   const [user] = await query<{ email: string }>('select email from users where id = $1', [userId])
   return user?.email ?? null
 }
+
+/** 화면을 여는 데 필요한 것을 한꺼번에 읽습니다. */
+export async function readLibrary(library: Library) {
+  const [docs, packs, topics] = await Promise.all([library.list(), library.packs(), library.topics()])
+  return { docs, packs, topics }
+}

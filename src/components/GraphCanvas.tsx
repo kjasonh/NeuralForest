@@ -171,24 +171,26 @@ export function GraphCanvas({
   }, [graphNodes, links])
 
   // 고른 문서가 바뀌면 0.18초 동안 앞 모습에서 넘어갑니다.
-  const [focus, setFocus] = useState<{ from: Focus; to: Focus; k: number }>(() => {
+  // 얼마나 넘어갔는지(k)는 그릴 때만 읽으므로 화면을 다시 계산하지 않습니다.
+  const [focus, setFocus] = useState<{ from: Focus; to: Focus; fade: { k: number } }>(() => {
     const to = { id: peekId ?? currentId, peeking: peekId !== null }
-    return { from: to, to, k: 1 }
+    return { from: to, to, fade: { k: 1 } }
   })
   if (focus.to.id !== (peekId ?? currentId) || focus.to.peeking !== (peekId !== null)) {
-    setFocus({ from: focus.to, to: { id: peekId ?? currentId, peeking: peekId !== null }, k: 0 })
+    setFocus({ from: focus.to, to: { id: peekId ?? currentId, peeking: peekId !== null }, fade: { k: 0 } })
   }
-  const { to } = focus
+  const { to, fade } = focus
+  const [faded, setFaded] = useState(fade)
   useEffect(() => {
-    if (decorative) return
+    if (decorative || fade.k === 1) return
     const start = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? -FADE_MS : performance.now()
     let frame = requestAnimationFrame(function step(now) {
-      const k = Math.min(1, Math.max(0, (now - start) / FADE_MS))
-      setFocus((f) => (f.to === to ? { ...f, k } : f))
-      if (k < 1) frame = requestAnimationFrame(step)
+      fade.k = Math.min(1, Math.max(0, (now - start) / FADE_MS))
+      // 마지막 모습까지 그린 다음 장면에 멈춥니다.
+      frame = requestAnimationFrame(fade.k < 1 ? step : () => setFaded(fade))
     })
     return () => cancelAnimationFrame(frame)
-  }, [to, decorative])
+  }, [fade, decorative])
 
   const neighbors = useMemo(() => {
     const map = new Map<string, Set<string>>()
@@ -312,7 +314,7 @@ export function GraphCanvas({
       const r = radiusOf(node.degree)
       const isCurrent = node.id === to.id
       const isRelated = relatedIds.has(node.id)
-      const opacity = decorative ? 1 : mix(nodeAlpha(node.id, focus.from), nodeAlpha(node.id, to), focus.k)
+      const opacity = decorative ? 1 : mix(nodeAlpha(node.id, focus.from), nodeAlpha(node.id, to), fade.k)
       const searching = matchedIds !== null && !to.peeking
 
       let color = palette.node
@@ -345,7 +347,7 @@ export function GraphCanvas({
 
       ctx.globalAlpha = 1
     },
-    [focus, to, nodeAlpha, relatedIds, matchedIds, palette, decorative, focusId],
+    [focus, fade, to, nodeAlpha, relatedIds, matchedIds, palette, decorative, focusId],
   )
 
   /** 이름은 점을 모두 그린 뒤에 적습니다. 많으면 고른 문서와 연결이 많은 문서부터 적고, 겹치는 이름은 뺍니다. */
@@ -379,7 +381,7 @@ export function GraphCanvas({
           if (taken.some((t) => box.left < t.right && box.right > t.left && Math.abs(box.top - t.top) < height)) continue
           taken.push(box)
         }
-        ctx.globalAlpha = mix(nodeAlpha(node.id, focus.from), nodeAlpha(node.id, to), focus.k)
+        ctx.globalAlpha = mix(nodeAlpha(node.id, focus.from), nodeAlpha(node.id, to), fade.k)
         // 선 위에서도 읽히도록 글자 둘레를 바탕색으로 두릅니다.
         ctx.strokeStyle = palette.bg
         ctx.lineWidth = 4 / scale
@@ -389,7 +391,7 @@ export function GraphCanvas({
       }
       ctx.globalAlpha = 1
     },
-    [data, focus, to, nodeAlpha, relatedIds, matchedIds, palette, decorative, showAllLabels, poppedId, focusId],
+    [data, focus, fade, to, nodeAlpha, relatedIds, matchedIds, palette, decorative, showAllLabels, poppedId, focusId],
   )
 
   const paintPointerArea = useCallback((node: GNode, color: string, ctx: CanvasRenderingContext2D, scale: number) => {
@@ -405,11 +407,26 @@ export function GraphCanvas({
       const b = endId(link.target)
       if (decorative) return palette.mauve + '66'
       const next = linkLook(a, b, to)
-      return (next.mine ? palette.tie : palette.mauve) + alpha(mix(linkLook(a, b, focus.from).alpha, next.alpha, focus.k))
+      return (next.mine ? palette.tie : palette.mauve) + alpha(mix(linkLook(a, b, focus.from).alpha, next.alpha, fade.k))
     },
-    [palette, decorative, linkLook, focus, to],
+    [palette, decorative, linkLook, focus, fade, to],
   )
 
+
+  /** 라이브러리처럼 같은 색의 선을 한 번에 묶어 그리면 선이 많을 때 초당 40장면까지 느려져, 하나씩 그립니다. */
+  const drawLink = useCallback(
+    (link: GLink, ctx: CanvasRenderingContext2D, scale: number) => {
+      const { source, target } = link
+      if (typeof source !== 'object' || typeof target !== 'object') return
+      ctx.beginPath()
+      ctx.moveTo(source.fx, source.fy)
+      ctx.lineTo(target.fx, target.fy)
+      ctx.strokeStyle = linkColor(link)
+      ctx.lineWidth = widthOf(link.weight) / scale
+      ctx.stroke()
+    },
+    [linkColor],
+  )
 
   return (
     <div
@@ -458,6 +475,7 @@ export function GraphCanvas({
           backgroundColor="rgba(0,0,0,0)"
           cooldownTicks={0}
           warmupTicks={0}
+          autoPauseRedraw={decorative || faded === fade}
           enableNodeDrag={false}
           enableZoomInteraction={!decorative}
           enablePanInteraction={!decorative}
@@ -469,8 +487,7 @@ export function GraphCanvas({
           onRenderFramePost={drawLabels}
           nodePointerAreaPaint={paintPointerArea}
           nodeLabel={() => ''}
-          linkColor={linkColor}
-          linkWidth={(link) => widthOf(link.weight)}
+          linkCanvasObject={drawLink}
           onNodeHover={(node) => onPeek?.(node ? node.id : null)}
           onNodeClick={(node) => onOpen?.(node.id)}
           onZoom={({ k }) => {

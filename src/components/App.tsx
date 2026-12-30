@@ -226,6 +226,14 @@ function Workspace() {
     }
   }
 
+  // 그래프로 바꿀 때 기다리지 않도록 첫 화면이 뜬 뒤에 미리 받아 둡니다.
+  const ready = store.status === 'ready'
+  useEffect(() => {
+    if (!ready) return
+    const timer = setTimeout(() => void import('@/components/GraphCanvas').catch(() => {}), 1500)
+    return () => clearTimeout(timer)
+  }, [ready])
+
   const pickFiles = useCallback(() => fileInput.current?.click(), [])
 
   if (store.status !== 'ready') {
