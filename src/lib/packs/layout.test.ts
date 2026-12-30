@@ -33,12 +33,27 @@ describe('카드팩 보기의 자리', () => {
   })
 
   it('접힌 카드팩은 7장까지만 그리고, 대표 카드를 맨 위에 둔다', () => {
-    const keys = drawn(modelOf(many), TOP)
-    expect(keys.filter((key) => key.endsWith('|큰주제'))).toHaveLength(7)
+    const few = modelOf(Array.from({ length: 30 }, (_, i) => doc(`d${i}`, '큰주제')))
+    expect(drawn(few, TOP)).toHaveLength(7)
     const { targets } = place(model, TOP)
     const front = cardsIn(model, '통계', true)[0]
     const pack = [...targets].filter(([key]) => key.endsWith('|통계') && key[0] === 'c')
     expect(pack.sort((a, b) => b[1].z - a[1].z)[0][0]).toBe(cardKey(front.id, '통계'))
+  })
+
+  it('카드팩이 많으면 모든 팩 단계에서는 덜 그리고, 큰 팩을 열면 7장을 그린다', () => {
+    const big = modelOf(many)
+    const inPack = (nav: Nav) => drawn(big, nav).filter((key) => key.endsWith('|큰주제'))
+    expect(inPack(TOP)).toHaveLength(3)
+    expect(inPack({ ...TOP, big: big.groupOf.get('큰주제')!.id })).toHaveLength(7)
+  })
+
+  it('모든 팩 단계에서 화면에서 먼 줄의 카드는 만들지 않는다', () => {
+    const wide = modelOf(Array.from({ length: 120 }, (_, i) => doc(`d${i}`, `주제${i >> 1}`)))
+    const all = drawn(wide, TOP)
+    expect(all.length).toBeGreaterThan(20)
+    expect(all.length).toBeLessThan(60)
+    expect(drawn(wide, TOP, { scrollTop: 3_000 })).not.toContain(all[0])
   })
 
   it('문서가 많은 카드팩은 보이는 줄과 위아래 한 줄만 그린다', () => {

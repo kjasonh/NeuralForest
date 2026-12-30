@@ -117,23 +117,23 @@ export function GraphView({
   return (
     <div ref={wrapper} className="absolute inset-0 overflow-hidden">
       <div data-world className="absolute inset-0 will-change-transform">
-      <GraphCanvas
-        ref={canvas}
-        peekId={peekId}
-        onPeek={onPeek}
-        poppedId={showing?.id ?? null}
-        onMove={() => setMoves((n) => n + 1)}
-        nodes={nodes}
-        links={links}
-        theme={theme}
-        currentId={currentId}
-        matchedIds={matchedIds}
-        showAllLabels={showAll}
-        onOpen={onOpen}
-        zoomRequest={zoomRequest}
-        onZoomChange={setPercent}
-        fitPadding={110}
-      />
+        <GraphCanvas
+          ref={canvas}
+          peekId={peekId}
+          onPeek={onPeek}
+          poppedId={showing?.id ?? null}
+          onMove={() => setMoves((n) => n + 1)}
+          nodes={nodes}
+          links={links}
+          theme={theme}
+          currentId={currentId}
+          matchedIds={matchedIds}
+          showAllLabels={showAll}
+          onOpen={onOpen}
+          zoomRequest={zoomRequest}
+          onZoomChange={setPercent}
+          fitPadding={110}
+        />
       </div>
       {showing && card && (
         <div

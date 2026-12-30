@@ -244,39 +244,39 @@ function Workspace() {
         <section ref={stage} aria-label="가운데 칸" className="relative isolate min-w-0 flex-1 overflow-hidden">
           {/* 문서를 열면 뒤의 카드와 점은 누르거나 초점을 줄 수 없습니다. */}
           <div inert={openKey !== null} className="absolute inset-0">
-          {!currentDoc ? (
-            <EmptyLibrary onAdd={pickFiles} />
-          ) : view === 'packs' ? (
-            <PackView
-              ref={packView}
-              model={model}
-              looks={looks}
-              matched={matchedIds}
-              nav={nav}
-              onNav={setNav}
-              showAll={showAll}
-              onToggleShowAll={() => setShowAll((v) => !v)}
-              openKey={openKey}
-              onOpen={openCard}
-              onRename={store.renamePack}
-              onRecolor={store.recolorPack}
-            />
-          ) : (
-            <GraphView
-              ref={graphView}
-              docs={docs}
-              links={links}
-              layout={layout}
-              theme={theme}
-              currentId={currentDoc.id}
-              matchedIds={matchedIds}
-              onOpen={openDoc}
-              looks={looks}
-              peekId={peekId}
-              onPeek={setPeekId}
-              docOpen={openKey !== null}
-            />
-          )}
+            {!currentDoc ? (
+              <EmptyLibrary onAdd={pickFiles} />
+            ) : view === 'packs' ? (
+              <PackView
+                ref={packView}
+                model={model}
+                looks={looks}
+                matched={matchedIds}
+                nav={nav}
+                onNav={setNav}
+                showAll={showAll}
+                onToggleShowAll={() => setShowAll((v) => !v)}
+                openKey={openKey}
+                onOpen={openCard}
+                onRename={store.renamePack}
+                onRecolor={store.recolorPack}
+              />
+            ) : (
+              <GraphView
+                ref={graphView}
+                docs={docs}
+                links={links}
+                layout={layout}
+                theme={theme}
+                currentId={currentDoc.id}
+                matchedIds={matchedIds}
+                onOpen={openDoc}
+                looks={looks}
+                peekId={peekId}
+                onPeek={setPeekId}
+                docOpen={openKey !== null}
+              />
+            )}
           </div>
           {open && openKey !== null && openLook && (
             <DocumentSheet

@@ -67,6 +67,8 @@ function readPalette(): Palette {
 const FONT = "'IBM Plex Sans KR', system-ui, sans-serif"
 const MAX_FIT_ZOOM = 1.6
 const MAX_LABEL = 24
+/** 이보다 많은 이름을 적을 때만 겹치는 이름을 뺍니다. */
+const MAX_FREE_LABELS = 12
 const shorten = (title: string) => (title.length > MAX_LABEL ? `${title.slice(0, MAX_LABEL)}…` : title)
 /** 점의 반지름과 선의 굵기 (디자인 명세서 8장) */
 const radiusOf = (degree: number) => (13 + Math.min(degree, 7) * 2.2) / 2
@@ -341,27 +343,53 @@ export function GraphCanvas({
         ctx.stroke()
       }
 
-      const showLabel =
-        !decorative &&
-        node.id !== poppedId &&
-        (showAllLabels || isFocused || (searching ? matchedIds.has(node.id) : isCurrent || isRelated))
-      if (showLabel) {
-        ctx.font = `${isCurrent ? 600 : 400} ${12 / scale}px ${FONT}`
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'top'
+      ctx.globalAlpha = 1
+    },
+    [focus, to, nodeAlpha, relatedIds, matchedIds, palette, decorative, focusId],
+  )
+
+  /** 이름은 점을 모두 그린 뒤에 적습니다. 많으면 고른 문서와 연결이 많은 문서부터 적고, 겹치는 이름은 뺍니다. */
+  const drawLabels = useCallback(
+    (ctx: CanvasRenderingContext2D, scale: number) => {
+      if (decorative) return
+      const searching = matchedIds !== null && !to.peeking
+      const rank = (n: GNode) => (n.id === focusId ? 2 : n.id === to.id ? 1 : 0)
+      const named = data.nodes
+        .filter(
+          ({ id }) =>
+            id !== poppedId &&
+            (showAllLabels || id === focusId || (searching ? matchedIds.has(id) : id === to.id || relatedIds.has(id))),
+        )
+        .sort((a, b) => rank(b) - rank(a) || b.degree - a.degree)
+      const crowded = named.length > MAX_FREE_LABELS && !showAllLabels
+      const taken: { left: number; right: number; top: number }[] = []
+      const height = 15 / scale
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'top'
+      ctx.lineJoin = 'round'
+      for (const node of named) {
+        const isCurrent = node.id === to.id
+        const isFocused = node.id === focusId
         const label = shorten(node.title)
-        const top = y + r + (isFocused ? 9 : 5) / scale
+        const top = node.fy + radiusOf(node.degree) + (isFocused ? 9 : 5) / scale
+        ctx.font = `${isCurrent ? 600 : 400} ${12 / scale}px ${FONT}`
+        if (crowded) {
+          const half = ctx.measureText(label).width / 2 + 3 / scale
+          const box = { left: node.fx - half, right: node.fx + half, top }
+          if (taken.some((t) => box.left < t.right && box.right > t.left && Math.abs(box.top - t.top) < height)) continue
+          taken.push(box)
+        }
+        ctx.globalAlpha = mix(nodeAlpha(node.id, focus.from), nodeAlpha(node.id, to), focus.k)
         // 선 위에서도 읽히도록 글자 둘레를 바탕색으로 두릅니다.
         ctx.strokeStyle = palette.bg
         ctx.lineWidth = 4 / scale
-        ctx.lineJoin = 'round'
-        ctx.strokeText(label, x, top)
+        ctx.strokeText(label, node.fx, top)
         ctx.fillStyle = isCurrent || isFocused ? palette.text : palette.sub
-        ctx.fillText(label, x, top)
+        ctx.fillText(label, node.fx, top)
       }
       ctx.globalAlpha = 1
     },
-    [focus, to, nodeAlpha, relatedIds, matchedIds, palette, decorative, showAllLabels, poppedId, focusId],
+    [data, focus, to, nodeAlpha, relatedIds, matchedIds, palette, decorative, showAllLabels, poppedId, focusId],
   )
 
   const paintPointerArea = useCallback((node: GNode, color: string, ctx: CanvasRenderingContext2D, scale: number) => {
@@ -438,6 +466,7 @@ export function GraphCanvas({
           nodeRelSize={1}
           nodeCanvasObjectMode={() => 'replace'}
           nodeCanvasObject={drawNode}
+          onRenderFramePost={drawLabels}
           nodePointerAreaPaint={paintPointerArea}
           nodeLabel={() => ''}
           linkColor={linkColor}

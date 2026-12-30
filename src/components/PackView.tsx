@@ -125,7 +125,8 @@ export function PackView({
   /** 코드의 순서를 화면의 순서와 맞춥니다. 카드가 늘거나 줄어도 순서가 바뀌지 않습니다. */
   const cards = useMemo(() => {
     if (!layout) return []
-    const isShown = (key: string) => (layout.targets.get(key)?.o ?? 0) > 0 || shown.leaving.has(key)
+    // 다른 큰 팩의 접힌 카드는 감추기만 합니다. 지우면 되돌아올 때 모두 새로 그리느라 느립니다.
+    const isShown = (key: string) => layout.targets.has(key) || shown.leaving.has(key)
     const list: { key: string; doc: Doc; tag: string }[] = []
     const add = (docs: Doc[], tag: string) => {
       for (const doc of docs) {
@@ -206,7 +207,7 @@ export function PackView({
 
   return (
     <main ref={root} aria-label="카드팩" className="absolute inset-0 isolate overflow-hidden bg-bg select-none">
-      <Trail model={model} nav={nav} onNav={onNav} onRename={onRename} onRecolor={onRecolor} />
+      <Trail raised={scrollTop > 0} model={model} nav={nav} onNav={onNav} onRename={onRename} onRecolor={onRecolor} />
 
       <div
         ref={world}
@@ -220,7 +221,12 @@ export function PackView({
         onPointerLeave={() => setHover(null)}
         onFocus={(event) => setHover(event.target.matches(':focus-visible') ? keyOf(event) : null)}
         onBlur={() => setHover(null)}
-        onScroll={(event) => setScrollTop(Math.floor(event.currentTarget.scrollTop / SCROLL_STEP) * SCROLL_STEP)}
+        onScroll={(event) => {
+          const top = event.currentTarget.scrollTop
+          // 모든 팩 단계는 줄이 낮아 덜 자주 다시 계산해도 됩니다.
+          const step = isTop(nav) ? SCROLL_STEP * 4 : SCROLL_STEP
+          setScrollTop(top > 0 && top < step ? 1 : Math.floor(top / step) * step)
+        }}
       >
         <div aria-hidden className={`${spots} pointer-events-none w-px`} style={{ height: layout?.tall ?? 0 }} />
         <div className={`${spots} pointer-events-none w-full overflow-hidden`} style={{ height: layout?.tall || '100%' }}>
@@ -262,10 +268,16 @@ export function PackView({
               {...control(key)}
               data-tier={look.tier}
               aria-label={cardLabel(look)}
-              className={`${spots} h-[344px] w-[232px] overflow-hidden rounded-[14px] text-left text-text shadow-[var(--card-shadow)]`}
-              style={frameStyle(look.tier)}
+              className={`${spots} h-[344px] w-[232px] rounded-[14px] text-left`}
             >
-              <CardFace {...look} here={tag} />
+              {/* 테두리의 그라데이션을 움직이는 버튼에 두면 매 장면 다시 해석하느라 느립니다. */}
+              <span
+                data-frame
+                className="absolute inset-0 overflow-hidden rounded-[14px] text-text shadow-[var(--card-shadow)] [contain:strict]"
+                style={frameStyle(look.tier)}
+              >
+                <CardFace {...look} here={tag} />
+              </span>
             </button>
           )
         })}
@@ -291,6 +303,9 @@ export function PackView({
         })}
         {[...model.packs.keys()].map((tag) => {
           const docs = cardsIn(model, tag, showAll)
+          const found = matched && docs.filter((d) => matched.has(d.id)).length
+          // 좁은 원에서는 이름이 잘리지 않게, 찾는 문서가 든 팩에만 수를 적습니다.
+          const counted = !layout?.targets.get(`p:${tag}`)?.tight || Boolean(found)
           return (
             <div key={tag} data-k={`p:${tag}`} aria-hidden className={label}>
               <div
@@ -298,9 +313,11 @@ export function PackView({
                 style={room(`p:${tag}`)}
               >
                 <span className="truncate">{tag}</span>
-                <span className="flex-none text-[12px] font-medium text-faint tabular-nums">
-                  {matched ? `${docs.filter((d) => matched.has(d.id)).length} / ${docs.length}` : docs.length}
-                </span>
+                {counted && (
+                  <span className="flex-none text-[12px] font-medium text-faint tabular-nums">
+                    {found === null ? docs.length : `${found} / ${docs.length}`}
+                  </span>
+                )}
               </div>
             </div>
           )
@@ -370,7 +387,16 @@ function find(root: HTMLElement, key: string): HTMLElement | null {
 }
 
 /** 지금 위치. 앞 단계를 누르면 그 단계로 갑니다. */
-function Trail({ model, nav, onNav, onRename, onRecolor }: Pick<Props, 'model' | 'nav' | 'onNav' | 'onRename' | 'onRecolor'>) {
+function Trail({
+  model,
+  nav,
+  onNav,
+  onRename,
+  onRecolor,
+  raised,
+}: Pick<Props, 'model' | 'nav' | 'onNav' | 'onRename' | 'onRecolor'> & { raised: boolean }) {
+  // 스크롤해 카드가 아래로 지나가면 글자가 읽히도록 바탕을 깝니다.
+  const backing = raised && 'rounded-lg border border-line bg-raise'
   const [draft, setDraft] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const pencil = useRef<HTMLButtonElement>(null)
@@ -409,13 +435,13 @@ function Trail({ model, nav, onNav, onRename, onRecolor }: Pick<Props, 'model' |
   if (model.groups.length === 0) return null
   if (isTop(nav)) {
     return (
-      <nav aria-label="지금 위치" data-chrome className="absolute top-3 left-4 z-[100] text-[13px]">
+      <nav aria-label="지금 위치" data-chrome className={cn('absolute top-3 left-4 z-[100] text-[13px]', backing)}>
         <span className="block px-2 py-1.5 text-sub">모든 팩</span>
       </nav>
     )
   }
   return (
-    <nav aria-label="지금 위치" data-chrome className="absolute top-3 left-4 z-[100] flex max-w-[calc(100%-2rem)] items-center gap-0.5 text-[13px]">
+    <nav aria-label="지금 위치" data-chrome className={cn('absolute top-3 left-4 z-[100] flex max-w-[calc(100%-2rem)] items-center gap-0.5 text-[13px]', backing)}>
       <button type="button" data-back onClick={() => onNav(parentOf(nav))} aria-label="한 단계 위로" className={cn(icon, 'text-text')}>
         <ChevronLeft className="size-4" aria-hidden />
       </button>

@@ -56,7 +56,7 @@ const PARTS = [
 ] as const
 type Part = (typeof PARTS)[number][0]
 /** drawn은 지금 그려 둔 글자의 크기입니다. */
-type Body = Record<Part, Value> & { hold: number; moving: boolean; drawn: number }
+type Body = Record<Part, Value> & { hold: number; moving: boolean; drawn: number; lit: boolean }
 
 /** 그래픽 장치에 맡겨 매 장면 다시 그리지 않습니다. 없으면 초당 7장면까지 느려집니다. */
 const LAYER = 'transform, opacity'
@@ -237,6 +237,10 @@ export class PackMotion {
     if (key[0] === 'l') {
       const [a, b] = [element.dataset.a!, element.dataset.b!].map((tag) => this.#bodies.get(`h:${tag}`))
       if (!a || !b) return
+      if (o < 0.01 && target.o === 0) {
+        style.display = 'none'
+        return
+      }
       element.setAttribute('x1', String(a.x.now))
       element.setAttribute('y1', String(a.y.now))
       element.setAttribute('x2', String(b.x.now))
@@ -249,20 +253,24 @@ export class PackMotion {
     const tilt = body.r.now ? ` rotate(${body.r.now}deg)` : ''
     style.transform = `translate(${body.x.now - halfW}px, ${body.y.now - halfH}px)${tilt} scale(${Math.max(0.001, body.s.now)})`
     style.opacity = String(o)
-    style.willChange = LAYER
-    style.display = o < 0.01 && target.o === 0 ? 'none' : ''
+    const gone = o < 0.01 && target.o === 0
+    style.willChange = gone ? '' : LAYER
+    style.display = gone ? 'none' : ''
     // 문서로 커진 카드도 닫을 때 초점을 받아야 하므로 자리는 남깁니다.
     style.visibility = o < 0.01 && !target.on ? 'hidden' : 'visible'
     style.zIndex = String(target.z)
     style.pointerEvents = target.on ? 'auto' : 'none'
-    if (key[0] !== 'c') return
+    // 빛은 지나가는 카드만 다시 칠합니다.
+    if (key[0] !== 'c' || (!target.glow && body.light.now === 0 && !body.lit)) return
+    body.lit = target.glow === true || body.light.now !== 0
     const light = clamp(body.light.now, 0, 1)
     const sheen = element.querySelector<HTMLElement>('[data-sheen]')
     if (sheen) {
       sheen.style.opacity = target.glow ? String(Math.sin(Math.PI * light)) : '0'
       sheen.style.backgroundPosition = `${100 - light * 100}% 0`
     }
-    if (element.dataset.tier === '0') style.backgroundPosition = `${light * 100}% 0`
+    const frame = element.dataset.tier === '0' && element.querySelector<HTMLElement>('[data-frame]')
+    if (frame) frame.style.backgroundPosition = `${light * 100}% 0`
   }
 }
 
@@ -278,6 +286,7 @@ function bodyAt(target: Target, opacity: number): Body {
     hold: 0,
     moving: true,
     drawn: target.s,
+    lit: true,
   }
 }
 

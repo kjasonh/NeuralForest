@@ -37,6 +37,8 @@ export interface Target {
   wait?: number
   /** 이름이 넘치지 않게 할 폭 */
   room?: number
+  /** 좁아서 이름만 적고 문서 수는 뺄지 */
+  tight?: boolean
 }
 
 export const cardKey = (docId: string, tag: string) => `c:${docId}|${tag}`
@@ -71,10 +73,16 @@ const FOOT_WITH_LOOSE = 172
 const MIN_ROW = 220
 /** 접힌 카드팩에 그리는 카드 수 */
 const FOLDED = 7
+/** 모든 팩 단계에서 움직이는 카드의 수. 팩이 많으면 팩마다 덜 그려 느려지지 않게 합니다. */
+const TOP_CARDS = 100
+const LEAST_FOLDED = 3
 /** 이보다 많으면 7장과 더미로 줄입니다. */
 const MAX_LOOSE = 8
 const GAP = 30
 const ZOOM = 2.6
+/** 이보다 좁으면 카드팩 이름을 작게 쓰고 문서 수를 뺍니다. 큰 팩을 열면 모두 보입니다. */
+const NAME_ROOM = 84
+const SMALL_NAME = 0.85
 
 const SLOTS: Record<number, [number, number][]> = {
   1: [[0, -0.06]],
@@ -237,8 +245,8 @@ export function placeAll(model: PackModel, arranged: Arrangement, scene: Scene):
   const top = isTop(nav)
 
   /** 접힌 카드팩을 부채꼴로 놓습니다. 대표 카드가 위에 옵니다. */
-  const fan = (tag: string, x: number, y: number, s: number, o: number, wide: number, tilt: number, z: number) => {
-    const list = cardsIn(model, tag, showAll).slice(0, FOLDED).reverse()
+  const fan = (tag: string, x: number, y: number, s: number, o: number, wide: number, tilt: number, z: number, most = FOLDED) => {
+    const list = cardsIn(model, tag, showAll).slice(0, most).reverse()
     list.forEach((doc, i) => {
       const from = i - (list.length - 1) / 2
       put(cardKey(doc.id, tag), x + from * wide * s, y + Math.abs(from) ** 1.5 * 6 * s, s, o, z + i, { r: from * tilt })
@@ -279,6 +287,11 @@ export function placeAll(model: PackModel, arranged: Arrangement, scene: Scene):
 
   const camera = big === null ? null : spots.get(big)!
   const zoom = camera ? ZOOM : 1
+  const perRow = W > 1500 ? 4 : 3
+  const rowHeight = Math.max(MIN_ROW, (arranged.bottom - HEAD - FOOT) / Math.max(1, Math.ceil(model.groups.length / perRow)))
+  /** 화면에 보이는 줄과 위아래 한 줄의 카드만 만듭니다. */
+  const near = (y: number) => y > scrollTop - rowHeight && y < scrollTop + H + rowHeight
+  const few = Math.min(FOLDED, Math.max(LEAST_FOLDED, Math.floor(TOP_CARDS / Math.max(1, model.packs.size))))
   const seen = (x: number, y: number) =>
     camera ? { x: W / 2 + (x - camera.x) * ZOOM, y: H / 2 + (y - camera.y) * ZOOM } : { x, y }
 
@@ -295,13 +308,20 @@ export function placeAll(model: PackModel, arranged: Arrangement, scene: Scene):
     const middle = seen(spot.x, spot.y)
     const under = seen(spot.x, spot.y + spot.radius + 12)
     put(`b:${group.id}`, middle.x, middle.y, (spot.radius / 200) * zoom, o, 0, { on: top })
-    put(`t:${group.id}`, under.x, under.y, big === null ? 1 : 1.6, o, 8, { room: spot.radius * 2 + 30 })
+    put(`t:${group.id}`, under.x, under.y, big === null ? 1 : 1.6, o, 8, {
+      room: Math.max(spot.radius * 2 + 30, Math.min(280, W / perRow - 24)),
+    })
     for (const tag of group.tags) {
       const place = seen(at.get(tag)!.x, at.get(tag)!.y)
       const size = s * zoom
       put(`h:${tag}`, place.x, place.y, size, o, 2)
-      put(`p:${tag}`, place.x, place.y + (CARD.height / 2) * size + 9, big === null ? 1 : 1.6, o, 45, { room })
-      fan(tag, place.x, place.y, size, o, 32 * spread, 6 * spread, 10)
+      const tight = room < NAME_ROOM
+      const name = tight ? SMALL_NAME : 1
+      put(`p:${tag}`, place.x, place.y + (CARD.height / 2) * size + 9, name * (big === null ? 1 : 1.6), o, 45, {
+        room: room / name,
+        tight,
+      })
+      if (near(spot.y)) fan(tag, place.x, place.y, size, o, 32 * spread, 6 * spread, 10, few)
     }
   }
 
@@ -362,9 +382,9 @@ export function placeAll(model: PackModel, arranged: Arrangement, scene: Scene):
     const o = top ? 1 : 0
     const sink = top ? 0 : 260
     const base = arranged.bottom
-    const few = loose.length <= MAX_LOOSE
-    const shown = few ? loose : loose.slice(0, MAX_LOOSE - 1)
-    const places = shown.length + (few ? 0 : 1)
+    const fits = loose.length <= MAX_LOOSE
+    const shown = fits ? loose : loose.slice(0, MAX_LOOSE - 1)
+    const places = shown.length + (fits ? 0 : 1)
     const step = Math.min(CARD.width * 0.28 + 18, (W - 80) / places)
     const x = (i: number) => W / 2 + (i - (places - 1) / 2) * step
     shown.forEach((doc, i) => {
@@ -372,7 +392,7 @@ export function placeAll(model: PackModel, arranged: Arrangement, scene: Scene):
       const up = hover === key && !docOpen
       put(key, x(i), base - 98 + sink - (up ? 6 : 0), 0.28 * (up ? 1.12 : 1), o, up ? 88 : 20 + i, { on: top })
     })
-    if (!few) put('m', x(places - 1), base - 98 + sink, 0.28 * (hover === 'm' ? 1.12 : 1), o, 40, { on: top })
+    if (!fits) put('m', x(places - 1), base - 98 + sink, 0.28 * (hover === 'm' ? 1.12 : 1), o, 40, { on: top })
     put('u', W / 2, base - 46 + sink, 1, o, 8, { room: W - 80 })
   }
 
