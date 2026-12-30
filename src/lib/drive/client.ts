@@ -14,9 +14,17 @@ interface PickerSettings {
 }
 let token: { value: string; expiresAt: number; picker: PickerSettings | null } | null = null
 
+let asking: ReturnType<typeof askToken> | null = null
+
+/** 여러 파일을 함께 다뤄도 토큰은 한 번만 묻습니다. */
 async function currentToken() {
   // 쓰는 도중에 끝나지 않도록 1분 일찍 새로 받습니다.
   if (token && token.expiresAt - 60_000 > Date.now()) return token
+  asking ??= askToken().finally(() => (asking = null))
+  return asking
+}
+
+async function askToken() {
   const response = await fetch('/api/drive/token', { method: 'POST' }).catch(() => {
     throw new DriveError('failed')
   })

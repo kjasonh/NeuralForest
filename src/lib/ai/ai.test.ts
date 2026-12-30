@@ -63,9 +63,25 @@ describe('보내는 순서와 실패 처리', () => {
     return { result, sent, docs: await store.list() }
   }
 
-  it('30개를 5개씩 묶어 6초 간격으로, 30초 안팎에 끝낸다 (AI-04)', async () => {
+  it('1분에 10번을 채우면 가장 오래된 요청이 1분을 넘길 때까지 기다린다 (AI-04)', async () => {
+    const sent: number[] = []
+    const tag = createTagger(async (request) => {
+      sent.push(Date.now() - 1_000_000)
+      await new Promise((resolve) => setTimeout(resolve, 2_000))
+      return each(request, '가')
+    })
+    const running = (async () => {
+      for (let i = 0; i < 25; i++) await tag(async () => ({ texts: ['글'], tags: [] }))
+    })()
+    await vi.runAllTimersAsync()
+    await running
+    expect(sent.slice(0, 11)).toEqual([0, 2_000, 4_000, 6_000, 8_000, 10_000, 12_000, 14_000, 16_000, 18_000, 60_000])
+    for (const start of sent) expect(sent.filter((at) => at >= start && at < start + 60_000).length).toBeLessThanOrEqual(10)
+  })
+
+  it('30개를 5개씩 묶어, 쉬지 않고 여섯 번에 보낸다 (AI-04)', async () => {
     const { sent, docs } = await run(30, [])
-    expect(sent.map((s) => s.at)).toEqual([0, 6_000, 12_000, 18_000, 24_000, 30_000])
+    expect(sent.map((s) => s.at)).toEqual([0, 0, 0, 0, 0, 0])
     expect(sent.every((s) => s.request.texts.length === 5)).toBe(true)
     expect(docs.every((d) => d.status === 'done' && d.tags[0].source === 'ai')).toBe(true)
   })
@@ -75,10 +91,10 @@ describe('보내는 순서와 실패 처리', () => {
     expect(sent[1].request.tags).toEqual(['태그1', '학습'])
   })
 
-  it('묶음이 막히면 묶음째 다시, 그다음 하나씩 보내고, 그래도 없으면 간이 태그를 붙인다', async () => {
+  it('묶음이 막히면 묶음째 두 번 더, 그다음 하나씩 보내고, 그래도 없으면 간이 태그를 붙인다', async () => {
     const no: Answer = { failure: 'no_answer' }
-    const { result, sent, docs } = await run(3, [no, no, undefined, no, undefined])
-    expect(sent.map((s) => s.request.texts.length)).toEqual([3, 3, 1, 1, 1])
+    const { result, sent, docs } = await run(3, [no, no, no, undefined, no, undefined])
+    expect(sent.map((s) => s.request.texts.length)).toEqual([3, 3, 3, 1, 1, 1])
     expect(result).toMatchObject({ failed: 1, stop: null })
     expect(docs[0].tags[0].source).toBe('ai')
     expect(docs[1].tags).toEqual([{ name: '학습', source: 'rule' }])
@@ -87,6 +103,7 @@ describe('보내는 순서와 실패 처리', () => {
 
   it('잠깐 막힌 묶음은 한 번 더 보내면 된다', async () => {
     const { result, sent } = await run(3, [{ failure: 'no_answer' }])
+    expect(sent.map((s) => s.at)).toEqual([0, 2_000])
     expect(sent.map((s) => s.request.texts.length)).toEqual([3, 3])
     expect(result.failed).toBe(0)
   })
@@ -101,7 +118,7 @@ describe('보내는 순서와 실패 처리', () => {
 
   it('분당 한도면 1분 기다렸다가 한 번 더 보낸다', async () => {
     const { result, sent } = await run(6, [{ failure: 'minute_limit' }])
-    expect(sent.map((s) => s.at)).toEqual([0, 60_000, 66_000])
+    expect(sent.map((s) => s.at)).toEqual([0, 60_000, 60_000])
     expect(result.failed).toBe(0)
   })
 
