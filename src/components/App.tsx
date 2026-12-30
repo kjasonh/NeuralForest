@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { AddDialog } from '@/components/AddDialog'
 import { DropOverlay } from '@/components/DropOverlay'
 import { EmptyLibrary } from '@/components/EmptyLibrary'
@@ -11,10 +11,13 @@ import { NarrowNotice } from '@/components/NarrowNotice'
 import { Reader } from '@/components/Reader'
 import { StartScreen } from '@/components/StartScreen'
 import { StatusBar } from '@/components/StatusBar'
-import { Toast } from '@/components/Toast'
+import { ToastList } from '@/components/ToastList'
+import { TopicDialog } from '@/components/TopicDialog'
 import { TopBar, type View } from '@/components/TopBar'
 import { filterDocs, getRelated, getTagCounts } from '@/lib/documents/rules'
 import { useDocuments } from '@/lib/documents/use-documents'
+import { filesFromDrop, screenFiles, type ScreenedFiles } from '@/lib/import/files'
+import { summarizeImport } from '@/lib/import/summary'
 import { createGraphLayout } from '@/lib/graph/layout'
 import { useTheme } from '@/lib/theme'
 
@@ -36,7 +39,8 @@ function Workspace() {
   const [view, setView] = useState<View>('docs')
   const [leftOpen, setLeftOpen] = useState(true)
   const [rightOpen, setRightOpen] = useState(true)
-  const [dialogOpen, setDialogOpen] = useState(false)
+  const [pendingFiles, setPendingFiles] = useState<ScreenedFiles | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
   // 그래프를 닫아도 점의 자리를 기억합니다.
   const [layout] = useState(createGraphLayout)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -68,7 +72,25 @@ function Workspace() {
     setSelectedId(id)
     setView('docs')
   }, [])
-  const openDialog = useCallback(() => setDialogOpen(true), [])
+  const { notify } = store
+  const receiveFiles = useCallback(
+    (files: File[]) => {
+      if (files.length === 0) return
+      const screened = screenFiles(files)
+      if (screened.accepted.length > 0) {
+        setPendingFiles(screened)
+      } else {
+        // 넣을 파일이 하나도 없으면 묻지 않고 이유만 알립니다. (IN-05)
+        notify(summarizeImport({ added: 0, duplicates: 0, excluded: screened.excluded, unreadable: [] }))
+      }
+    },
+    [notify],
+  )
+  const receiveDrop = useCallback(
+    async (data: DataTransfer) => receiveFiles(await filesFromDrop(data)),
+    [receiveFiles],
+  )
+  const pickFiles = useCallback(() => fileInput.current?.click(), [])
 
   if (store.status !== 'ready') {
     return (
@@ -92,7 +114,7 @@ function Workspace() {
         hasRightPanel={view === 'docs' && currentDoc !== undefined}
         onToggleLeft={() => setLeftOpen((v) => !v)}
         onToggleRight={() => setRightOpen((v) => !v)}
-        onAdd={openDialog}
+        onAdd={pickFiles}
         theme={theme}
         onToggleTheme={toggleTheme}
       />
@@ -116,7 +138,7 @@ function Workspace() {
 
         <main className="relative min-w-0 flex-1">
           {!currentDoc ? (
-            <EmptyLibrary onAdd={openDialog} />
+            <EmptyLibrary onAdd={pickFiles} />
           ) : view === 'docs' ? (
             <Reader doc={currentDoc} />
           ) : (
@@ -147,9 +169,24 @@ function Workspace() {
 
       <StatusBar docCount={docs.length} linkCount={links.length} analysis={store.analysis} />
 
-      <Toast toast={store.toast} onDismiss={store.dismissToast} />
-      <AddDialog open={dialogOpen} onOpenChange={setDialogOpen} onImport={store.importDocuments} />
-      <DropOverlay onDrop={openDialog} />
+      <input
+        ref={fileInput}
+        type="file"
+        multiple
+        accept=".pdf,.md"
+        hidden
+        onChange={(event) => {
+          receiveFiles([...(event.target.files ?? [])])
+          // 같은 파일을 다시 골라도 알 수 있게 비웁니다.
+          event.target.value = ''
+        }}
+      />
+      <ToastList toasts={store.toasts} onDismiss={store.dismissToast} />
+      <AddDialog files={pendingFiles} onClose={() => setPendingFiles(null)} onImport={store.importDocuments} />
+      {store.topicRequest && !pendingFiles && (
+        <TopicDialog request={store.topicRequest} onChoose={store.chooseTopics} />
+      )}
+      <DropOverlay onDrop={receiveDrop} disabled={pendingFiles !== null || store.topicRequest !== null} />
     </div>
   )
 }

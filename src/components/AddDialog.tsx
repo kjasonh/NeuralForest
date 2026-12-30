@@ -1,29 +1,35 @@
 import { Dialog } from '@base-ui/react/dialog'
 import { X } from 'lucide-react'
-import { IMPORT_FILES, type ImportMode } from '@/lib/documents/demo-import'
+import type { ExcludeReason, ScreenedFiles } from '@/lib/import/files'
 
+// "AI로 태그 붙이기"는 페이즈 5에서 제미나이를 연결하면서 누를 수 있게 합니다.
 interface Props {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  onImport: (mode: ImportMode) => void
+  /** 거른 파일. 없으면 창을 닫습니다. */
+  files: ScreenedFiles | null
+  onClose: () => void
+  onImport: (files: ScreenedFiles) => void
 }
 
-export function AddDialog({ open, onOpenChange, onImport }: Props) {
-  const supportedCount = IMPORT_FILES.filter((f) => f.supported).length
+const EXCLUDE_TEXT: Record<ExcludeReason, string> = {
+  unsupported: '지원하지 않아 제외',
+  too_large: '20MB가 넘어 제외',
+  too_many: '30개를 넘어 제외',
+}
 
-  const choose = (mode: ImportMode) => {
-    onImport(mode)
-    onOpenChange(false)
+export function AddDialog({ files, onClose, onImport }: Props) {
+  const choose = () => {
+    if (files) onImport(files)
+    onClose()
   }
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root open={files !== null} onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-40 bg-bg/70" />
         <Dialog.Popup className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100vh-32px)] w-[calc(100vw-32px)] max-w-[560px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-line bg-raise p-6 text-text">
           <div className="flex items-start justify-between gap-4 border-b border-line pb-4">
             <Dialog.Title className="text-xl leading-tight font-bold">
-              문서 {supportedCount}개를 어떻게 넣을까요?
+              문서 {files?.accepted.length ?? 0}개를 어떻게 넣을까요?
             </Dialog.Title>
             <Dialog.Close
               aria-label="닫기"
@@ -33,14 +39,16 @@ export function AddDialog({ open, onOpenChange, onImport }: Props) {
             </Dialog.Close>
           </div>
 
-          <ul className="flex flex-col gap-1.5 border-b border-line py-4 text-[13px]">
-            {IMPORT_FILES.map((file) => (
-              <li
-                key={file.name}
-                className={`flex items-center justify-between gap-3 ${file.supported ? 'text-text' : 'text-faint'}`}
-              >
+          <ul className="thin-scroll flex max-h-[30vh] flex-col gap-1.5 overflow-y-auto border-b border-line py-4 text-[13px]">
+            {files?.accepted.map((file, i) => (
+              <li key={i} className="truncate text-text">
+                {file.name}
+              </li>
+            ))}
+            {files?.excluded.map((file, i) => (
+              <li key={i} className="flex items-center justify-between gap-3 text-faint">
                 <span className="truncate">{file.name}</span>
-                {!file.supported && <span className="shrink-0 text-xs">지원하지 않아 제외</span>}
+                <span className="shrink-0 text-xs">{EXCLUDE_TEXT[file.reason]}</span>
               </li>
             ))}
           </ul>
@@ -56,15 +64,15 @@ export function AddDialog({ open, onOpenChange, onImport }: Props) {
           <div className="grid gap-3 sm:grid-cols-2">
             <button
               type="button"
-              onClick={() => choose('ai')}
-              className="rounded-md bg-rose p-4 text-left text-rose-ink transition-colors hover:bg-pink"
+              disabled
+              className="cursor-not-allowed rounded-md border border-line bg-hover p-4 text-left text-sub"
             >
               <span className="block text-[15px] font-bold">AI로 태그 붙이기</span>
-              <span className="mt-1 block text-xs">앞부분 1만 자를 제미나이로 보냄</span>
+              <span className="mt-1 block text-xs">아직 준비 중입니다</span>
             </button>
             <button
               type="button"
-              onClick={() => choose('rule')}
+              onClick={choose}
               className="rounded-md border border-rose bg-transparent p-4 text-left text-text transition-colors hover:bg-hover"
             >
               <span className="block text-[15px] font-bold">AI 없이 넣기</span>

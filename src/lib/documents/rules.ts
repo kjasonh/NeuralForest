@@ -15,7 +15,18 @@ export const plainText = (markdown: string) =>
     .replace(/\s+/g, ' ')
     .trim()
 
-const searchText = (doc: Doc) => plainText(doc.pages.join('\n'))
+// 긴 책은 글자를 다듬는 데 시간이 걸리므로, 검색어를 넣을 때마다 다시 하지 않게 기억합니다.
+const searchTexts = new WeakMap<string[], { text: string; lower: string }>()
+
+function searchText(doc: Doc) {
+  let cached = searchTexts.get(doc.pages)
+  if (!cached) {
+    const text = plainText(doc.pages.join('\n'))
+    cached = { text, lower: text.toLowerCase() }
+    searchTexts.set(doc.pages, cached)
+  }
+  return cached
+}
 
 /** 뽑은 글자가 쪽당 평균 20자보다 적은 PDF는 스캔 문서로 봅니다. (FD-06) */
 export function isScanned(type: DocType, pages: string[]): boolean {
@@ -110,7 +121,7 @@ export function filterDocs(docs: Doc[], query: string, selectedTags: string[]): 
     return (
       doc.title.toLowerCase().includes(q) ||
       doc.tags.some((t) => t.name.toLowerCase().includes(q)) ||
-      searchText(doc).toLowerCase().includes(q)
+      searchText(doc).lower.includes(q)
     )
   })
 }
@@ -118,8 +129,8 @@ export function filterDocs(docs: Doc[], query: string, selectedTags: string[]): 
 export function findSnippet(doc: Doc, query: string): Snippet | null {
   const q = query.trim().toLowerCase()
   if (!q) return null
-  const text = searchText(doc)
-  const index = text.toLowerCase().indexOf(q)
+  const { text, lower } = searchText(doc)
+  const index = lower.indexOf(q)
   if (index < 0) return null
   const start = Math.max(0, index - 14)
   const end = Math.min(text.length, index + q.length + 28)
