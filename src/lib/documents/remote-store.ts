@@ -99,7 +99,7 @@ export function createRemoteStore(owner = ''): DocumentStore {
     docs = docs.map((d) => (d.id === docId ? change(d) : d))
   }
 
-  async function save(doc: Doc, { file, pages, mode, preview }: SaveInput): Promise<string> {
+  async function save(doc: Doc, { file, pages, mode, preview, linkTo }: SaveInput): Promise<string> {
     // 보낼 수 없는 글이면 드라이브에 올리기 전에 멈춥니다.
     const chunks = splitPages(pages)
     const created = await api<{ id: string; driveFileId: string | null }>('POST', 'documents', {
@@ -113,13 +113,15 @@ export function createRemoteStore(owner = ''): DocumentStore {
     })
     const path = `documents/${created.id}`
     let { driveFileId } = created
+    let driveLinked = false
     if (!driveFileId) {
-      driveFileId = await uploadOriginal(file.name, doc.type === 'pdf' ? 'application/pdf' : 'text/markdown', file)
-      await api('PUT', `${path}/original`, { driveFileId })
+      driveLinked = Boolean(linkTo)
+      driveFileId = linkTo || (await uploadOriginal(file.name, doc.type === 'pdf' ? 'application/pdf' : 'text/markdown', file))
+      await api('PUT', `${path}/original`, { driveFileId, linked: driveLinked })
     }
     for (const chunk of chunks) await api('PUT', `${path}/pages`, { pages: chunk })
     local.delete(doc.id)
-    update(doc.id, (d) => ({ ...d, id: created.id, driveFileId, pages, mode, unsaved: false }))
+    update(doc.id, (d) => ({ ...d, id: created.id, driveFileId, driveLinked, pages, mode, unsaved: false }))
     const early = docs.find((d) => d.id === created.id)?.tags ?? []
     if (early.length > 0) await api('POST', `${path}/tags`, { tags: early })
     if (preview) {
@@ -188,7 +190,8 @@ export function createRemoteStore(owner = ''): DocumentStore {
     },
 
     async remove(docId, withOriginal) {
-      let driveFileId = docs.find((d) => d.id === docId)?.driveFileId ?? null
+      const doc = docs.find((d) => d.id === docId)
+      let driveFileId = doc?.driveFileId ?? null
       if (!local.has(docId)) {
         try {
           driveFileId = (await api<{ driveFileId: string | null }>('DELETE', `documents/${docId}`)).driveFileId
@@ -203,7 +206,7 @@ export function createRemoteStore(owner = ''): DocumentStore {
       void cache.remove(docId)
       void opened.get(docId)?.then(URL.revokeObjectURL, () => {})
       opened.delete(docId)
-      if (!withOriginal || !driveFileId) return { originalTrashed: true }
+      if (!withOriginal || !driveFileId || doc?.driveLinked) return { originalTrashed: true }
       return trashOriginal(driveFileId).then(
         () => ({ originalTrashed: true }),
         () => ({ originalTrashed: false }),

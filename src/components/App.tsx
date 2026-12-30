@@ -21,7 +21,9 @@ import { filterDocs, getRelated, getTagCounts } from '@/lib/documents/rules'
 import { useBodySearch } from '@/lib/documents/use-body-search'
 import { useDocuments } from '@/lib/documents/use-documents'
 import { PreviewContext } from '@/lib/documents/use-preview'
-import { filesFromDrop, screenFiles, type ScreenedFiles } from '@/lib/import/files'
+import { DriveError } from '@/lib/drive/client'
+import { pickDriveFiles } from '@/lib/drive/picker'
+import { filesFromDrop, screenFiles, type Incoming, type ScreenedFiles } from '@/lib/import/files'
 import { summarizeImport } from '@/lib/import/summary'
 import { createGraphLayout } from '@/lib/graph/layout'
 import { homeKey, isTop, navTo, parentOf, resolveNav, splitKey, TOP, type Nav } from '@/lib/packs/layout'
@@ -46,6 +48,8 @@ function Workspace() {
   const [view, setView] = useState<View>('packs')
   const [leftOpen, setLeftOpen] = useState(true)
   const [pendingFiles, setPendingFiles] = useState<ScreenedFiles | null>(null)
+  /** 드라이브의 파일 선택 창을 여는 중이거나 열려 있는지 */
+  const [drivePicker, setDrivePicker] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   // 그래프를 닫아도 점의 자리를 기억합니다.
   const [layout] = useState(createGraphLayout)
@@ -115,9 +119,10 @@ function Workspace() {
   }, [])
   const { notify } = store
   const receiveFiles = useCallback(
-    (files: File[]) => {
+    (files: Incoming[]) => {
       if (files.length === 0) return
-      const screened = screenFiles(files)
+      const linked = docs.flatMap((d) => (d.driveFileId && !d.unsaved ? [d.driveFileId] : []))
+      const screened = screenFiles(files, new Set(linked))
       if (screened.accepted.length > 0) {
         setPendingFiles(screened)
       } else {
@@ -125,7 +130,7 @@ function Workspace() {
         notify(summarizeImport({ added: 0, duplicates: 0, excluded: screened.excluded, unreadable: [] }))
       }
     },
-    [notify],
+    [docs, notify],
   )
   const receiveDrop = useCallback(
     async (data: DataTransfer) => receiveFiles(await filesFromDrop(data)),
@@ -184,8 +189,8 @@ function Workspace() {
   }
 
   // Esc는 문서, 카드팩, 큰 팩의 순서로 닫습니다. 이름 바꾸기와 창은 각자 먼저 처리합니다.
-  const [deleting, setDeleting] = useState<'account' | { docId: string; title: string; original: boolean; trash: boolean } | null>(null)
-  const busy = pendingFiles !== null || store.topicRequest !== null || deleting !== null
+  const [deleting, setDeleting] = useState<'account' | { docId: string; title: string; original: boolean; linked: boolean; trash: boolean } | null>(null)
+  const busy = pendingFiles !== null || store.topicRequest !== null || deleting !== null || drivePicker
   useEffect(() => {
     if (busy) return
     const onKeyDown = (event: KeyboardEvent) => {
@@ -199,6 +204,27 @@ function Workspace() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [busy, openKey, closeDoc, view, nav])
+
+  const addFromDrive = async () => {
+    setDrivePicker(true)
+    try {
+      receiveFiles(await pickDriveFiles())
+    } catch (error) {
+      const disconnected = error instanceof DriveError && error.reason === 'disconnected'
+      notify(
+        {
+          tone: 'warn',
+          message: disconnected
+            ? '구글 드라이브 연결이 끊겼습니다. 다시 로그인해 주세요'
+            : '구글 드라이브를 열지 못했습니다. 다시 눌러 주세요',
+          details: [],
+        },
+        disconnected ? { label: '다시 로그인', run: () => window.location.assign('/api/auth/login') } : undefined,
+      )
+    } finally {
+      setDrivePicker(false)
+    }
+  }
 
   const pickFiles = useCallback(() => fileInput.current?.click(), [])
 
@@ -224,6 +250,8 @@ function Workspace() {
         leftOpen={leftOpen}
         onToggleLeft={() => setLeftOpen((v) => !v)}
         onAdd={pickFiles}
+        onAddFromDrive={store.email === null ? null : addFromDrive}
+        openingDrive={drivePicker}
         theme={theme}
         onToggleTheme={toggleTheme}
         email={store.email}
@@ -256,7 +284,7 @@ function Workspace() {
           {/* 문서를 열면 뒤의 카드와 점은 누르거나 초점을 줄 수 없습니다. */}
           <div inert={openKey !== null} className="absolute inset-0">
             {!currentDoc ? (
-              <EmptyLibrary onAdd={pickFiles} />
+              <EmptyLibrary onAdd={pickFiles} onAddFromDrive={store.email === null ? null : addFromDrive} />
             ) : view === 'packs' ? (
               <PackView
                 ref={packView}
@@ -333,6 +361,7 @@ function Workspace() {
                     docId: openLook.doc.id,
                     title: openLook.doc.title,
                     original: Boolean(openLook.doc.driveFileId),
+                    linked: Boolean(openLook.doc.driveLinked),
                     trash: false,
                   })
                 }
@@ -408,15 +437,17 @@ function Workspace() {
                   <p>
                     <b className="text-text">{deleting.trash ? '휴지통으로 가는 것:' : '남는 것:'}</b> 내 구글 드라이브의 원본.
                   </p>
-                  <label className="mt-1 flex cursor-pointer items-start gap-2 text-text">
-                    <input
-                      type="checkbox"
-                      checked={deleting.trash}
-                      onChange={(event) => setDeleting({ ...deleting, trash: event.target.checked })}
-                      className="mt-[3px] size-4 shrink-0 accent-rose"
-                    />
-                    드라이브의 원본도 휴지통으로 옮기기 (30일 안에는 되살릴 수 있습니다)
-                  </label>
+                  {!deleting.linked && (
+                    <label className="mt-1 flex cursor-pointer items-start gap-2 text-text">
+                      <input
+                        type="checkbox"
+                        checked={deleting.trash}
+                        onChange={(event) => setDeleting({ ...deleting, trash: event.target.checked })}
+                        className="mt-[3px] size-4 shrink-0 accent-rose"
+                      />
+                      드라이브의 원본도 휴지통으로 옮기기 (30일 안에는 되살릴 수 있습니다)
+                    </label>
+                  )}
                 </>
               )}
             </>

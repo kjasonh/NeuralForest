@@ -20,11 +20,14 @@ const UNREADABLE_TEXT: Record<UnreadableReason, string> = {
   password: '암호가 걸려 있습니다',
   broken: '파일이 깨져 있습니다',
   empty: '빈 파일입니다',
+  drive: '구글 드라이브에서 받지 못했습니다',
+  disconnected: '구글 드라이브 연결이 끊겼습니다. 다시 로그인해 주세요',
 }
 
 /** 넣기가 끝났을 때의 알림입니다. 0개인 항목은 적지 않습니다. (PRD 8장) */
-export function summarizeImport({ added, duplicates, excluded, unreadable }: ImportResult): Notice {
+export function summarizeImport({ added, duplicates: same, excluded, unreadable }: ImportResult): Notice {
   const count = (reason: ExcludeReason) => excluded.filter((f) => f.reason === reason).length
+  const duplicates = same + count('duplicate')
   const parts: [number, string][] = [
     [added, `새 문서 ${added}개 추가`],
     [duplicates, `중복 ${duplicates}개 건너뜀`],

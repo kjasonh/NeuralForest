@@ -18,11 +18,13 @@ interface Props {
 
 const EXCLUDE_TEXT: Record<ExcludeReason, string> = {
   unsupported: '지원하지 않아 제외',
+  duplicate: '이미 있어 건너뜀',
   too_large: '20MB가 넘어 제외',
   too_many: '30개를 넘어 제외',
 }
 
 export function AddDialog({ files, availability, persistent, onClose, onImport }: Props) {
+  const fromDrive = files?.accepted.some((file) => 'driveFileId' in file) ?? false
   const offersAi = availability !== 'region' && availability !== 'off'
 
   const choose = (mode: ImportMode) => {
@@ -106,7 +108,8 @@ export function AddDialog({ files, availability, persistent, onClose, onImport }
           </div>
           {persistent && (
             <p className="mt-4 text-xs leading-relaxed text-sub">
-              뽑은 글자, 태그, 한 줄 설명, PDF 첫 쪽 그림은 서버에, 원본은 내 구글 드라이브에 저장됩니다.
+              뽑은 글자, 태그, 한 줄 설명, PDF 첫 쪽 그림은 서버에 저장됩니다.{' '}
+              {fromDrive ? '원본은 드라이브의 지금 자리에 그대로 둡니다.' : '원본은 내 구글 드라이브에 저장됩니다.'}
             </p>
           )}
         </Dialog.Popup>

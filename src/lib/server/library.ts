@@ -30,6 +30,7 @@ export interface StoredDoc {
   type: DocType
   hash: string
   driveFileId: string | null
+  driveLinked: boolean
   pageCount: number
   status: DocStatus
   mode: ImportMode
@@ -108,7 +109,7 @@ export function createLibrary(query: Query, userId: string) {
   return {
     async list(): Promise<StoredDoc[]> {
       return query<StoredDoc>(
-        `select d.id, d.title, d.type, d.hash, d.drive_file_id as "driveFileId", d.page_count as "pageCount",
+        `select d.id, d.title, d.type, d.hash, d.drive_file_id as "driveFileId", d.drive_linked as "driveLinked", d.page_count as "pageCount",
                 d.status, d.mode, to_char(d.added_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "addedAt",
                 ${SAVED} as saved,
                 ${TAGS} as tags, d.summary, ${HOME} as home, d.tier_override as "tierPick",
@@ -167,11 +168,12 @@ export function createLibrary(query: Query, userId: string) {
       return saved.length > 0
     },
 
-    async attachOriginal(docId: string, driveFileId: string): Promise<boolean> {
-      const rows = await query('update documents set drive_file_id = $3 where id = $2 and user_id = $1 returning id', [
+    async attachOriginal(docId: string, driveFileId: string, linked = false): Promise<boolean> {
+      const rows = await query('update documents set drive_file_id = $3, drive_linked = $4 where id = $2 and user_id = $1 returning id', [
         userId,
         docId,
         driveFileId,
+        linked,
       ])
       return rows.length > 0
     },

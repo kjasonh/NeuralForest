@@ -8,23 +8,34 @@ export class DriveError extends Error {
   }
 }
 
-let token: { value: string; expiresAt: number } | null = null
+interface PickerSettings {
+  key: string
+  appId: string
+}
+let token: { value: string; expiresAt: number; picker: PickerSettings | null } | null = null
 
-async function accessToken(): Promise<string> {
+async function currentToken() {
   // 쓰는 도중에 끝나지 않도록 1분 일찍 새로 받습니다.
-  if (token && token.expiresAt - 60_000 > Date.now()) return token.value
+  if (token && token.expiresAt - 60_000 > Date.now()) return token
   const response = await fetch('/api/drive/token', { method: 'POST' }).catch(() => {
     throw new DriveError('failed')
   })
   if (response.status === 409) throw new DriveError('disconnected')
   if (!response.ok) throw new DriveError('failed')
-  const body = (await response.json()) as { accessToken: string; expiresIn: number }
-  token = { value: body.accessToken, expiresAt: Date.now() + body.expiresIn * 1000 }
-  return token.value
+  const body = (await response.json()) as { accessToken: string; expiresIn: number; picker?: PickerSettings | null }
+  token = { value: body.accessToken, expiresAt: Date.now() + body.expiresIn * 1000, picker: body.picker ?? null }
+  return token
+}
+
+/** 파일 선택 창을 띄우는 데 필요한 것. 서버에 설정이 없으면 띄울 수 없습니다. */
+export async function pickerAccess(): Promise<PickerSettings & { accessToken: string }> {
+  const { value, picker } = await currentToken()
+  if (!picker) throw new DriveError('failed')
+  return { ...picker, accessToken: value }
 }
 
 async function call(url: string, init: RequestInit = {}): Promise<Response> {
-  const authorization = `Bearer ${await accessToken()}`
+  const authorization = `Bearer ${(await currentToken()).value}`
   const response = await fetch(url, { ...init, headers: { ...init.headers, authorization } }).catch(() => {
     throw new DriveError('failed')
   })

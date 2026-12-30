@@ -5,7 +5,8 @@ import { excerptOf, getTagCounts, isScanned } from '@/lib/documents/rules'
 import { SaveError, type DocumentStore, type SaveFailure, type SaveInput } from '@/lib/documents/store'
 import { firstSentence } from '@/lib/documents/summary'
 import type { Doc, ImportMode } from '@/lib/documents/types'
-import { titleOf, typeOf, type ScreenedFiles } from './files'
+import { downloadOriginal, DriveError } from '@/lib/drive/client'
+import { MAX_BYTES, titleOf, typeOf, type Incoming, type ScreenedFiles } from './files'
 import { openFile, sha256, UnreadableFileError } from './read'
 import { MAX_AUTO_TAGS, matchRuleTags } from './rule-tags'
 import type { ImportResult } from './summary'
@@ -36,13 +37,24 @@ export type Saved = Pick<ImportResult, 'added' | 'duplicates'> & Tagging & { uns
 export type UnsavedJob = SaveJob & { reason: SaveFailure }
 export type Imported = ImportResult & Saved
 
+/** 드라이브에서 고른 파일이면 내용을 받아 옵니다. */
+async function contentOf(item: Incoming): Promise<File> {
+  if (item instanceof File) return item
+  try {
+    return new File([await downloadOriginal(item.driveFileId)], item.name)
+  } catch (error) {
+    throw new UnreadableFileError(error instanceof DriveError && error.reason === 'disconnected' ? 'disconnected' : 'drive')
+  }
+}
+
 /** 같은 묶음 안에서도 앞에 넣은 문서와 비교되도록 하나씩 넣습니다. 한 파일이 실패해도 나머지는 계속합니다. */
 export async function importFiles(
   store: DocumentStore,
-  { accepted, excluded }: ScreenedFiles,
+  { accepted, excluded: screened }: ScreenedFiles,
   mode: ImportMode,
   progress: Progress,
 ): Promise<Imported> {
+  const excluded = [...screened]
   const result: Imported = {
     added: 0,
     duplicates: 0,
@@ -55,8 +67,15 @@ export async function importFiles(
   }
   const startedAt = Date.now()
 
-  for (const [index, file] of accepted.entries()) {
+  for (const [index, item] of accepted.entries()) {
     try {
+      const file = await contentOf(item)
+      // 선택 창이 크기를 알려 주지 않은 파일입니다.
+      if (file.size > MAX_BYTES) {
+        excluded.push({ name: file.name, reason: 'too_large' })
+        progress.onFileDone()
+        continue
+      }
       const bytes = await file.arrayBuffer().catch(() => {
         throw new UnreadableFileError('broken')
       })
@@ -98,11 +117,12 @@ export async function importFiles(
         await store.showPreview(doc.id, preview)
         await progress.onChange()
       }
+      const linkTo = 'driveFileId' in item ? item.driveFileId : null
       const pages = opened.type === 'md' ? doc.pages : await opened.readPages()
-      await saveAndTag(store, { docId: doc.id, title: doc.title, file, pages, mode, preview }, result, progress)
+      await saveAndTag(store, { docId: doc.id, title: doc.title, file, pages, mode, preview, linkTo }, result, progress)
     } catch (error) {
       if (!(error instanceof UnreadableFileError)) throw error
-      result.unreadable.push({ name: file.name, reason: error.reason })
+      result.unreadable.push({ name: item.name, reason: error.reason })
       progress.onFileDone()
     }
   }

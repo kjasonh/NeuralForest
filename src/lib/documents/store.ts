@@ -17,6 +17,8 @@ export interface SaveInput {
   pages: string[]
   mode: ImportMode
   preview: Preview | null
+  /** 이미 드라이브에 있는 원본의 번호. 있으면 올리지 않고 연결합니다. (IN-09) */
+  linkTo?: string | null
 }
 
 export type SaveFailure = 'disconnected' | 'login' | 'full' | 'too_long' | 'failed' | 'duplicate'

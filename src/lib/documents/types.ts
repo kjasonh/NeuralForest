@@ -21,6 +21,8 @@ export interface Doc {
   file: string
   /** 드라이브 파일 번호 */
   driveFileId?: string | null
+  /** 드라이브에서 골라 연결한 원본인지. 앱에서 지우지 않습니다. (IN-09) */
+  driveLinked?: boolean
   /** 원본이나 글자를 저장하지 못한 문서입니다. (ST-08) */
   unsaved?: boolean
   mode?: ImportMode

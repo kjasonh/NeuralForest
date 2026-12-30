@@ -2,9 +2,18 @@ import type { DocType } from '@/lib/documents/types'
 
 export const MAX_FILE_MB = 20
 export const MAX_FILES = 30
-const MAX_BYTES = MAX_FILE_MB * 1024 * 1024
+export const MAX_BYTES = MAX_FILE_MB * 1024 * 1024
 
-export type ExcludeReason = 'unsupported' | 'too_large' | 'too_many'
+/** 구글 드라이브에서 고른 파일. 넣을 때 내용을 받습니다. (IN-09) */
+export interface DriveFile {
+  driveFileId: string
+  name: string
+  /** 알 수 없으면 0 */
+  size: number
+}
+export type Incoming = File | DriveFile
+
+export type ExcludeReason = 'duplicate' | 'unsupported' | 'too_large' | 'too_many'
 
 export interface ExcludedFile {
   name: string
@@ -12,7 +21,7 @@ export interface ExcludedFile {
 }
 
 export interface ScreenedFiles {
-  accepted: File[]
+  accepted: Incoming[]
   excluded: ExcludedFile[]
 }
 
@@ -24,15 +33,17 @@ export function typeOf(fileName: string): DocType | null {
 /** 제목은 파일 이름에서 확장자를 뺀 것입니다. 맥에서 만든 이름의 한글도 한 글자로 합칩니다. (IN-06) */
 export const titleOf = (fileName: string) => fileName.normalize('NFC').replace(/\.(pdf|md)$/i, '')
 
-/** 형식, 크기, 개수 순서로 거릅니다. (IN-01, IN-02) */
-export function screenFiles(files: File[]): ScreenedFiles {
-  const accepted: File[] = []
+/** 형식, 크기, 개수 순서로 거릅니다. 이미 연결한 드라이브 파일은 개수에 넣지 않습니다. (IN-01, IN-02, IN-09) */
+export function screenFiles(files: Incoming[], linked: ReadonlySet<string> = new Set()): ScreenedFiles {
+  const accepted: Incoming[] = []
   const excluded: ExcludedFile[] = []
   for (const file of files) {
     const reason: ExcludeReason | null =
       typeOf(file.name) === null
         ? 'unsupported'
-        : file.size > MAX_BYTES
+        : 'driveFileId' in file && linked.has(file.driveFileId)
+          ? 'duplicate'
+          : file.size > MAX_BYTES
           ? 'too_large'
           : accepted.length >= MAX_FILES
             ? 'too_many'

@@ -2,7 +2,7 @@ import { renderPreview, type Preview } from '@/lib/documents/preview'
 import type { DocType } from '@/lib/documents/types'
 import { typeOf } from './files'
 
-export type UnreadableReason = 'password' | 'broken' | 'empty'
+export type UnreadableReason = 'password' | 'broken' | 'empty' | 'drive' | 'disconnected'
 
 export class UnreadableFileError extends Error {
   constructor(readonly reason: UnreadableReason) {
