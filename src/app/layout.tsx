@@ -6,7 +6,8 @@ import './globals.css'
 export const metadata: Metadata = {
   title: 'NeuralForest',
   description: '문서를 넣으면 AI가 태그를 붙이고, 비슷한 문서끼리 그래프로 이어 주는 문서 보관함',
-  icons: { icon: { url: '/icon.svg', type: 'image/svg+xml' } },
+  // 탭 아이콘은 같은 폴더의 favicon.ico입니다.
+  icons: { apple: '/apple-icon.png' },
 }
 
 export const viewport: Viewport = {
