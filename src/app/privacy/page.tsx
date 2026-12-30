@@ -105,7 +105,7 @@ export default function PrivacyPage() {
 
         <Section title="이용할 수 있는 나이와 문의">
           <p>
-            만 18세 이상만 사용할 수 있습니다. 궁금한 점이나 요청은{' '}
+            구글 제미나이 API의 약관에 따라 만 18세 이상만 사용할 수 있습니다. 궁금한 점이나 요청은{' '}
             <Out href="https://github.com/kjasonh/NeuralForest/issues">GitHub의 문의 게시판</Out>에 남겨 주세요. 누구나 볼 수
             있는 곳이니 개인정보는 적지 마세요.
           </p>

@@ -99,7 +99,6 @@ export function StartScreen({ theme, onToggleTheme, onOpenSamples, onRetry, stat
             <li>원본은 내 구글 드라이브에, 뽑은 글자, 태그, 한 줄 설명, PDF 첫 쪽 그림은 서버에 저장됩니다.</li>
             <li>AI 태그를 고르면 문서의 글자 일부가 구글 제미나이로 전송됩니다.</li>
             <li>체험해 보기는 로그인 없이 예시 문서로 써 보는 것이고, 아무것도 저장하지 않습니다.</li>
-            <li>만 18세 이상만 사용할 수 있습니다.</li>
           </ul>
           <Link
             href="/privacy"
