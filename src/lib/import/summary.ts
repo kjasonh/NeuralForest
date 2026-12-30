@@ -1,4 +1,5 @@
 import type { StopReason } from '@/lib/ai/queue'
+import type { SaveFailure } from '@/lib/documents/store'
 import type { ExcludedFile, ExcludeReason } from './files'
 import type { UnreadableReason } from './read'
 
@@ -42,11 +43,36 @@ export function summarizeImport({ added, duplicates, excluded, unreadable }: Imp
   }
 }
 
+const SAVE_TEXT: Record<SaveFailure, string> = {
+  disconnected: '구글 드라이브 연결이 끊겼습니다. 다시 로그인한 뒤 넣어 주세요',
+  login: '로그인이 끝났습니다. 다시 로그인한 뒤 넣어 주세요',
+  full: '보관함에 더 저장할 자리가 없습니다',
+  too_long: '글자가 너무 많아 저장할 수 없는 문서입니다',
+  failed: '',
+  duplicate: '',
+}
+
+/** 저장하지 못한 문서가 있을 때의 알림입니다. (PRD 8장) */
+export function summarizeUnsaved(jobs: { reason: SaveFailure }[]): Notice {
+  return {
+    tone: 'warn',
+    message: `문서 ${jobs.length}개를 저장하지 못했습니다`,
+    details: [...new Set(jobs.map((job) => SAVE_TEXT[job.reason]))].filter(Boolean),
+  }
+}
+
+/** 저장은 됐지만 태그를 저장하지 못한 문서가 있을 때의 알림입니다. */
+export const summarizeInterrupted = (count: number): Notice => ({
+  tone: 'warn',
+  message: `문서 ${count}개의 분석을 끝내지 못했습니다. 앱을 다시 열면 이어서 합니다`,
+  details: [],
+})
+
 const STOP_TEXT: Record<StopReason, string> = {
   daily_limit: '오늘 쓸 수 있는 AI 분석을 모두 썼습니다. 간이 태그를 붙였습니다',
   ip_limit: '잠시 동안 AI 분석을 쉬고 있습니다. 남은 문서에는 간이 태그를 붙였습니다',
   region: '지금 접속한 지역에서는 AI 태그를 쓸 수 없습니다. 간이 태그를 붙였습니다',
-  denied: '접근 키를 확인하지 못했습니다. 남은 문서에는 간이 태그를 붙였습니다',
+  denied: '로그인을 확인하지 못했습니다. 남은 문서에는 간이 태그를 붙였습니다',
 }
 
 /** AI 분석이 끝났을 때, 간이 태그로 바꾼 문서가 있으면 이유를 알립니다. (PRD 8장) */

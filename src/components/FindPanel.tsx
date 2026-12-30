@@ -121,7 +121,9 @@ export function FindPanel({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] leading-snug font-medium text-text">{doc.title}</span>
                   <span className="block truncate text-[11px] leading-snug text-faint">
-                    {doc.status === 'analyzing' ? (
+                    {doc.unsaved ? (
+                      <span className="text-accent-text">저장 실패</span>
+                    ) : doc.status === 'analyzing' ? (
                       <span className="animate-[pulse-soft_1.4s_ease-in-out_infinite] text-accent-text">
                         분석 중
                       </span>

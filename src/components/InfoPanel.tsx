@@ -54,13 +54,19 @@ export function InfoPanel({ doc, related, onSelect, onRemoveTag, onAddTags, clas
           <dd>{doc.type.toUpperCase()}</dd>
           <dt className="text-faint">추가한 시각</dt>
           <dd>{formatAddedAt(doc.addedAt)}</dd>
+          {doc.driveFileId && (
+            <>
+              <dt className="text-faint">원본 위치</dt>
+              <dd>내 구글 드라이브</dd>
+            </>
+          )}
         </dl>
       </section>
 
       <section className="border-b border-line p-4">
         <h3 className="mb-3 text-[13px] font-semibold">태그</h3>
         {groups.length === 0 &&
-          (doc.status === 'analyzing' ? (
+          (doc.status === 'analyzing' && !doc.unsaved ? (
             <p className="mb-3 text-xs text-accent-text">분석 중</p>
           ) : (
             <p className="mb-3 text-xs leading-relaxed text-sub">

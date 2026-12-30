@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AddDialog } from '@/components/AddDialog'
 import { DropOverlay } from '@/components/DropOverlay'
 import { EmptyLibrary } from '@/components/EmptyLibrary'
@@ -90,6 +90,14 @@ function Workspace() {
     async (data: DataTransfer) => receiveFiles(await filesFromDrop(data)),
     [receiveFiles],
   )
+  // 로그인에 실패하고 돌아왔으면 이유를 기억하고 주소에서 뺍니다.
+  const [loginError, setLoginError] = useState<string | null>(null)
+  useEffect(() => {
+    const reason = new URLSearchParams(window.location.search).get('login')
+    if (!reason) return
+    window.history.replaceState(null, '', window.location.pathname)
+    queueMicrotask(() => setLoginError(reason))
+  }, [])
   const pickFiles = useCallback(() => fileInput.current?.click(), [])
 
   if (store.status !== 'ready') {
@@ -97,9 +105,10 @@ function Workspace() {
       <StartScreen
         theme={theme}
         onToggleTheme={toggleTheme}
-        onOpenSamples={store.open}
-        loading={store.status === 'loading'}
-        failed={store.status === 'error'}
+        onOpenSamples={store.openSamples}
+        onRetry={store.openLibrary}
+        status={store.status}
+        loginError={loginError}
       />
     )
   }
@@ -117,6 +126,8 @@ function Workspace() {
         onAdd={pickFiles}
         theme={theme}
         onToggleTheme={toggleTheme}
+        email={store.email}
+        onLogout={store.logout}
       />
 
       <div className="flex min-h-0 flex-1">
@@ -140,7 +151,12 @@ function Workspace() {
           {!currentDoc ? (
             <EmptyLibrary onAdd={pickFiles} />
           ) : view === 'docs' ? (
-            <Reader doc={currentDoc} />
+            <Reader
+              key={currentDoc.id}
+              doc={currentDoc}
+              onLoadPages={store.loadPages}
+              onOpenOriginal={store.openOriginal}
+            />
           ) : (
             <GraphView
               docs={docs}
@@ -185,7 +201,7 @@ function Workspace() {
       <AddDialog
         files={pendingFiles}
         availability={store.availability}
-        onUnlock={store.unlockAi}
+        persistent={store.email !== null}
         onClose={() => setPendingFiles(null)}
         onImport={store.importDocuments}
       />

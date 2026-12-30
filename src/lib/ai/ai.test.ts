@@ -72,7 +72,7 @@ describe('보내는 순서와 실패 처리', () => {
     ['daily_limit', '오늘 쓸 수 있는 AI 분석을 모두 썼습니다. 간이 태그를 붙였습니다'],
     ['ip_limit', '잠시 동안 AI 분석을 쉬고 있습니다. 남은 문서에는 간이 태그를 붙였습니다'],
     ['region', '지금 접속한 지역에서는 AI 태그를 쓸 수 없습니다. 간이 태그를 붙였습니다'],
-    ['denied', '접근 키를 확인하지 못했습니다. 남은 문서에는 간이 태그를 붙였습니다'],
+    ['denied', '로그인을 확인하지 못했습니다. 남은 문서에는 간이 태그를 붙였습니다'],
   ] as const)('%s면 더 보내지 않고 남은 문서에 간이 태그를 붙인다', async (failure, message) => {
     const { result, sent, docs } = await run(5, [undefined, { failure }])
     expect(sent).toHaveLength(2)

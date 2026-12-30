@@ -1,5 +1,5 @@
 import 'server-only'
-import type { DocStatus, DocType, Tag } from '@/lib/documents/types'
+import type { DocStatus, DocType, ImportMode, Tag } from '@/lib/documents/types'
 import type { Query } from './db'
 
 /*
@@ -24,13 +24,17 @@ export interface StoredDoc {
   driveFileId: string | null
   pageCount: number
   status: DocStatus
+  mode: ImportMode
   addedAt: string
   /** 원본과 글자가 모두 저장됐는지 (ST-08) */
   saved: boolean
   tags: Tag[]
 }
 
-export type CreateResult = { id: string; state: 'created' | 'resumed' } | { state: 'duplicate' | 'full' }
+/** resumed면 저장되다 만 문서를 이어서 씁니다. 원본이 이미 드라이브에 있으면 다시 올리지 않습니다. */
+export type CreateResult =
+  | { state: 'created' | 'resumed'; id: string; driveFileId: string | null }
+  | { state: 'duplicate' | 'full' }
 
 /** 원본 번호가 있고, 저장된 쪽수가 전체 쪽수와 같아야 저장된 것입니다. */
 const SAVED = `(d.drive_file_id is not null
@@ -60,11 +64,19 @@ export function createLibrary(query: Query, userId: string) {
     )
   }
 
+  const tagsOf = async (docId: string): Promise<Tag[]> =>
+    query<Tag>(
+      `select t.name, dt.source from document_tags dt
+       join tags t on t.id = dt.tag_id join documents d on d.id = dt.document_id
+       where d.user_id = $1 and d.id = $2 and dt.removed_at is null order by dt.seq`,
+      [userId, docId],
+    )
+
   return {
     async list(): Promise<StoredDoc[]> {
       return query<StoredDoc>(
         `select d.id, d.title, d.type, d.hash, d.drive_file_id as "driveFileId", d.page_count as "pageCount",
-                d.status, to_char(d.added_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "addedAt",
+                d.status, d.mode, to_char(d.added_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "addedAt",
                 ${SAVED} as saved,
                 coalesce((
                   select json_agg(json_build_object('name', t.name, 'source', dt.source) order by dt.seq)
@@ -77,28 +89,29 @@ export function createLibrary(query: Query, userId: string) {
     },
 
     /** 문서 자리를 만듭니다. 같은 내용이 저장되다 만 적이 있으면 그 자리를 이어서 씁니다. (IN-03, ST-07) */
-    async create(doc: Pick<StoredDoc, 'title' | 'type' | 'hash' | 'pageCount' | 'addedAt'>): Promise<CreateResult> {
-      const [existing] = await query<{ id: string; saved: boolean }>(
-        `select d.id, ${SAVED} as saved from documents d where d.user_id = $1 and d.hash = $2`,
+    async create(
+      doc: Pick<StoredDoc, 'id' | 'title' | 'type' | 'hash' | 'pageCount' | 'addedAt' | 'mode'>,
+    ): Promise<CreateResult> {
+      const [existing] = await query<{ id: string; driveFileId: string | null; saved: boolean }>(
+        `select d.id, d.drive_file_id as "driveFileId", ${SAVED} as saved from documents d where d.user_id = $1 and d.hash = $2`,
         [userId, doc.hash],
       )
       if (existing?.saved) return { state: 'duplicate' }
       if (existing) {
-        await query('update documents set page_count = $3 where id = $2 and user_id = $1', [
-          userId,
-          existing.id,
-          doc.pageCount,
-        ])
-        return { id: existing.id, state: 'resumed' }
+        await query(
+          `update documents set page_count = $3, mode = $4, status = 'analyzing' where id = $2 and user_id = $1`,
+          [userId, existing.id, doc.pageCount, doc.mode],
+        )
+        return { state: 'resumed', id: existing.id, driveFileId: existing.driveFileId }
       }
       const [created] = await query<{ id: string }>(
-        `insert into documents (user_id, title, type, hash, page_count, status, added_at)
-         select $1, $2, $3, $4, $5, 'analyzing', $6
+        `insert into documents (user_id, title, type, hash, page_count, status, added_at, id, mode)
+         select $1, $2, $3, $4, $5, 'analyzing', $6, $8, $9
          where (select count(*) from documents where user_id = $1) < $7
-         on conflict (user_id, hash) do nothing returning id`,
-        [userId, doc.title, doc.type, doc.hash, doc.pageCount, doc.addedAt, LIMITS.documents],
+         on conflict do nothing returning id`,
+        [userId, doc.title, doc.type, doc.hash, doc.pageCount, doc.addedAt, LIMITS.documents, doc.id, doc.mode],
       )
-      if (created) return { id: created.id, state: 'created' }
+      if (created) return { state: 'created', id: created.id, driveFileId: null }
       // 자리가 없거나, 다른 창에서 같은 문서를 막 넣은 경우입니다.
       const [raced] = await query('select 1 from documents where user_id = $1 and hash = $2', [userId, doc.hash])
       return { state: raced ? 'duplicate' : 'full' }
@@ -143,11 +156,20 @@ export function createLibrary(query: Query, userId: string) {
       return rows.map((row) => row.text)
     },
 
-    addTags: attachTags,
-
-    async finishAnalysis(docId: string, status: DocStatus, tags: Tag[]) {
+    /** 붙인 뒤의 태그를 돌려줍니다. 지운 적이 있는 태그는 빠질 수 있습니다. */
+    async addTags(docId: string, tags: Tag[]): Promise<Tag[]> {
       await attachTags(docId, tags)
-      await query('update documents set status = $3 where id = $2 and user_id = $1', [userId, docId, status])
+      return tagsOf(docId)
+    },
+
+    /** 분석을 끝냅니다. 다른 창에서 이미 끝냈으면 태그를 더 붙이지 않습니다. (AI-02) */
+    async finishAnalysis(docId: string, status: DocStatus, tags: Tag[]): Promise<Tag[]> {
+      const finished = await query(
+        `update documents set status = $3 where id = $2 and user_id = $1 and status = 'analyzing' returning id`,
+        [userId, docId, status],
+      )
+      if (finished.length > 0) await attachTags(docId, tags)
+      return tagsOf(docId)
     },
 
     async removeTag(docId: string, name: string) {

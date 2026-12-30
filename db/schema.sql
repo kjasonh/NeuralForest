@@ -20,6 +20,8 @@ create table if not exists documents (
   drive_file_id text,
   page_count    integer not null check (page_count > 0),
   status        text not null check (status in ('analyzing', 'done', 'no_text')),
+  -- 어느 버튼으로 넣었는지. rule이면 분석을 이어 할 때도 AI에 보내지 않습니다.
+  mode          text not null check (mode in ('ai', 'rule')),
   added_at      timestamptz not null default now(),
   unique (user_id, hash)
 );

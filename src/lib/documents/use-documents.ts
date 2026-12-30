@@ -1,19 +1,37 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ScreenedFiles } from '@/lib/import/files'
-import { fetchAvailability, sendTagRequest, unlock } from '@/lib/ai/client'
+import { fetchAvailability, sendTagRequest } from '@/lib/ai/client'
 import type { Availability } from '@/lib/ai/contract'
 import { createTagger } from '@/lib/ai/queue'
-import { analyzeWithAi, applyTopics, importFiles, type ImportMode } from '@/lib/import/import-files'
+import {
+  analyzeWithAi,
+  applyTopics,
+  importFiles,
+  resumeAnalysis,
+  retrySaves,
+  unfinished,
+  type Saved,
+} from '@/lib/import/import-files'
 import { suggestTopics } from '@/lib/import/rule-tags'
-import { summarizeAi, summarizeImport, type Notice } from '@/lib/import/summary'
+import {
+  summarizeAi,
+  summarizeImport,
+  summarizeInterrupted,
+  summarizeUnsaved,
+  type Notice,
+} from '@/lib/import/summary'
+import { createRemoteStore, LoginRequiredError } from './remote-store'
 import { buildLinks, parseTagInput } from './rules'
 import { loadSamples } from './samples'
 import { createMemoryStore, type DocumentStore } from './store'
-import type { Doc } from './types'
+import type { Doc, ImportMode, Tag } from './types'
 
 export interface ToastData extends Notice {
   id: number
+  action?: { label: string; run: () => void }
 }
+
+export type LibraryStatus = 'checking' | 'signed_out' | 'loading' | 'ready' | 'library_error' | 'samples_error'
 
 export interface AnalysisState {
   total: number
@@ -28,14 +46,19 @@ export interface TopicRequest {
   words: string[]
 }
 
-// 페이즈 6에서 이 한 줄을 DB와 드라이브 저장소로 바꿉니다.
-const store: DocumentStore = createMemoryStore(loadSamples)
+// 로그인하면 DB와 드라이브 저장소로 바뀝니다. 샘플은 페이즈 6D에서 뺍니다.
+let store: DocumentStore = createMemoryStore(loadSamples)
 const tag = createTagger(sendTagRequest)
 let lastToastId = 0
 
+/** 여러 창에서 함께 보내면 제미나이의 분당 한도를 넘으므로, 한 창씩 차례로 분석합니다. */
+const withAiLock = (work: () => Promise<void>) => navigator.locks.request('neuralforest-ai', work)
+
 export function useDocuments() {
   const [docs, setDocs] = useState<Doc[]>([])
-  const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [status, setStatus] = useState<LibraryStatus>('checking')
+  /** 로그인한 사람의 이메일. 샘플을 열었으면 null입니다. */
+  const [email, setEmail] = useState<string | null>(null)
   const [analysis, setAnalysis] = useState<AnalysisState | null>(null)
   const [toasts, setToasts] = useState<ToastData[]>([])
   const [topicRequest, setTopicRequest] = useState<TopicRequest | null>(null)
@@ -46,31 +69,15 @@ export function useDocuments() {
   const aiQueue = useRef(Promise.resolve())
   // 창이 떠 있는 동안 간이 태그로 넣은 문서에도 고른 주제를 붙이려고 끝난 순서대로 모읍니다.
   const ruleIds = useRef<string[]>([])
+  const saving = useRef(false)
 
   const refresh = useCallback(async () => setDocs(await store.list()), [])
   const notify = useCallback(
-    (notice: Notice) => setToasts((list) => [...list, { ...notice, id: ++lastToastId }]),
+    (notice: Notice, action?: ToastData['action']) =>
+      setToasts((list) => [...list, { ...notice, action, id: ++lastToastId }]),
     [],
   )
   const dismissToast = useCallback((id: number) => setToasts((list) => list.filter((t) => t.id !== id)), [])
-
-  const open = useCallback(async () => {
-    setStatus('loading')
-    void fetchAvailability().then(setAvailability)
-    try {
-      await refresh()
-      setStatus('ready')
-    } catch {
-      setStatus('error')
-    }
-  }, [refresh])
-
-  /** 접근 키를 확인합니다. 맞으면 AI를 쓸 수 있는지 다시 묻습니다. */
-  const unlockAi = useCallback(async (key: string) => {
-    const result = await unlock(key)
-    if (result === 'ok') setAvailability(await fetchAvailability())
-    return result
-  }, [])
 
   /** 간이 태그로 넣은 문서에 태그가 하나도 없으면, 처음 한 번만 주제를 묻습니다. (RT-04) */
   const askTopicsOnce = useCallback(async (docIds: string[]) => {
@@ -89,56 +96,217 @@ export function useDocuments() {
     })
   }, [])
 
-  const importDocuments = useCallback(
-    (files: ScreenedFiles, mode: ImportMode) => {
-      let left = files.accepted.length
-      setAnalysis((a) => ({ total: (a?.total ?? 0) + left, done: a?.done ?? 0 }))
-      const finish = (count: number) => {
-        if (count === 0) return
-        left -= count
-        setAnalysis((a) => a && (a.done + count >= a.total ? null : { ...a, done: a.done + count }))
+  /** 문서 count개의 진행 표시를 시작합니다. */
+  const startProgress = useCallback(
+    (count: number) => {
+      let left = count
+      if (count > 0) setAnalysis((a) => ({ total: (a?.total ?? 0) + count, done: a?.done ?? 0 }))
+      const finish = (n: number) => {
+        if (n === 0) return
+        left -= n
+        setAnalysis((a) => a && (a.done + n >= a.total ? null : { ...a, done: a.done + n }))
       }
-      const progress = { onChange: refresh, onFileDone: () => finish(1) }
-      const fail = () => {
-        finish(left)
-        notify({ tone: 'warn', message: '문서를 넣는 중에 문제가 생겼습니다. 다시 넣어 주세요', details: [] })
-      }
+      return { onChange: refresh, onFileDone: () => finish(1), finishAll: () => finish(left) }
+    },
+    [refresh],
+  )
+  type Progress = ReturnType<typeof startProgress>
 
-      // 넣는 중에 더 넣으면 뒤에 이어서 합니다.
-      importQueue.current = importQueue.current.then(async () => {
+  const failImport = useCallback(
+    (progress: Progress, error: unknown) => {
+      progress.finishAll()
+      const message =
+        error instanceof LoginRequiredError
+          ? '로그인이 끝났습니다. 다시 로그인해 주세요'
+          : '문서를 넣는 중에 문제가 생겼습니다. 다시 넣어 주세요'
+      notify({ tone: 'warn', message, details: [] })
+    },
+    [notify],
+  )
+
+  const queueAi = useCallback(
+    (docIds: string[], progress: Progress) => {
+      if (docIds.length === 0) return
+      aiQueue.current = aiQueue.current.then(() =>
+        withAiLock(async () => {
+          try {
+            const ai = await analyzeWithAi(store, tag, docIds, progress)
+            // 태그를 하나도 저장하지 못했으면 간이 태그를 붙였다고 알리지 않습니다.
+            if (ai.interrupted < docIds.length) summarizeAi(ai).forEach((notice) => notify(notice))
+            if (ai.interrupted > 0) notify(summarizeInterrupted(ai.interrupted))
+            if (ai.stop === 'region') setAvailability('region')
+            if (ai.stop === 'denied') setAvailability('locked')
+            await askTopicsOnce(ai.ruleIds)
+          } catch (error) {
+            failImport(progress, error)
+          }
+        }),
+      )
+    },
+    [askTopicsOnce, failImport, notify],
+  )
+
+  /** 파일을 저장하는 일을 차례로 합니다. 넣는 중에 더 넣으면 뒤에 이어서 합니다. */
+  const queueSaves = useCallback(
+    (count: number, work: (progress: Progress) => Promise<Saved>) => {
+      const progress = startProgress(count)
+      const run = async () => {
+        saving.current = true
         try {
-          const result = await importFiles(store, files, mode, progress)
-          notify(summarizeImport(result))
-          if (result.aiIds.length > 0) {
-            aiQueue.current = aiQueue.current.then(async () => {
-              try {
-                const ai = await analyzeWithAi(store, tag, result.aiIds, progress)
-                summarizeAi(ai).forEach(notify)
-                if (ai.stop === 'region') setAvailability('region')
-                if (ai.stop === 'denied') setAvailability('locked')
-                await askTopicsOnce(ai.ruleIds)
-              } catch {
-                fail()
-              }
+          const result = await work(progress)
+          if (result.unsaved.length > 0) {
+            const jobs = result.unsaved
+            notify(summarizeUnsaved(jobs), {
+              label: '다시 시도',
+              run: () => queueSavesRef.current(jobs.length, retry(jobs)),
             })
           }
+          if (result.interrupted > 0) notify(summarizeInterrupted(result.interrupted))
+          queueAi(result.aiIds, progress)
           await askTopicsOnce(result.ruleIds)
-        } catch {
-          fail()
+        } catch (error) {
+          failImport(progress, error)
+        } finally {
+          saving.current = false
         }
-      })
+      }
+      const retry = (jobs: Saved['unsaved']) => async (next: Progress) => {
+        const result = await retrySaves(store, jobs, next)
+        if (result.added > 0) {
+          notify({ tone: 'done', message: `문서 ${result.added}개를 저장했습니다`, details: [] })
+        }
+        return result
+      }
+      importQueue.current = importQueue.current.then(run)
     },
-    [askTopicsOnce, notify, refresh],
+    [askTopicsOnce, failImport, notify, queueAi, startProgress],
   )
+  const queueSavesRef = useRef(queueSaves)
+  useEffect(() => {
+    queueSavesRef.current = queueSaves
+  }, [queueSaves])
+
+  const importDocuments = useCallback(
+    (files: ScreenedFiles, mode: ImportMode) =>
+      queueSaves(files.accepted.length, async (progress) => {
+        const result = await importFiles(store, files, mode, progress)
+        const notice = summarizeImport(result)
+        // 모두 저장하지 못했으면 저장 실패 알림만 띄웁니다.
+        if (notice.message) notify(notice)
+        return result
+      }),
+    [notify, queueSaves],
+  )
+
+  /** 지난번에 분석을 마치지 못한 문서를 이어서 합니다. 다른 창이 분석하고 있으면 그 창에 맡깁니다. */
+  const resume = useCallback(async () => {
+    const waiting = unfinished(await store.list())
+    if (waiting.length === 0) return
+    const idle = await navigator.locks.request('neuralforest-ai', { ifAvailable: true }, async (lock) => lock !== null)
+    if (!idle) return
+    const progress = startProgress(waiting.length)
+    try {
+      const { ruleIds: done, aiIds, interrupted } = await resumeAnalysis(store, progress)
+      if (interrupted > 0) notify(summarizeInterrupted(interrupted))
+      queueAi(aiIds, progress)
+      await askTopicsOnce(done)
+    } catch (error) {
+      failImport(progress, error)
+    }
+  }, [askTopicsOnce, failImport, notify, queueAi, startProgress])
+
+  const load = useCallback(
+    async (next: DocumentStore, onError: LibraryStatus) => {
+      store = next
+      setStatus('loading')
+      void fetchAvailability().then(setAvailability)
+      try {
+        await refresh()
+        setStatus('ready')
+      } catch {
+        setStatus(onError)
+        return
+      }
+      await resume()
+    },
+    [refresh, resume],
+  )
+
+  const openSamples = useCallback(() => load(createMemoryStore(loadSamples), 'samples_error'), [load])
+
+  /** 로그인했으면 보관함을, 아니면 시작 화면을 엽니다. */
+  const openLibrary = useCallback(async () => {
+    try {
+      const response = await fetch('/api/me')
+      if (!response.ok) throw new Error()
+      const me = (await response.json()) as { email: string | null }
+      setEmail(me.email)
+      if (me.email) await load(createRemoteStore(), 'library_error')
+      else setStatus('signed_out')
+    } catch {
+      setStatus('library_error')
+    }
+  }, [load])
+
+  const started = useRef(false)
+  useEffect(() => {
+    if (started.current) return
+    started.current = true
+    void openLibrary()
+  }, [openLibrary])
+
+  // 저장하는 중에 창을 닫으면 원본을 잃으므로 한 번 묻습니다. 분석은 다음에 이어서 하므로 묻지 않습니다.
+  useEffect(() => {
+    if (!email) return
+    const ask = (event: BeforeUnloadEvent) => {
+      if (saving.current) event.preventDefault()
+    }
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [email])
+
+  const logout = useCallback(async () => {
+    const response = await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null)
+    if (response?.ok) window.location.assign('/')
+    else notify({ tone: 'warn', message: '로그아웃하지 못했습니다. 다시 눌러 주세요', details: [] })
+  }, [notify])
+
+  /** 태그를 고치고 목록을 새로 그립니다. 저장하지 못하면 알립니다. */
+  const change = useCallback(
+    async (work: () => Promise<unknown>) => {
+      try {
+        await work()
+      } catch (error) {
+        const message =
+          error instanceof LoginRequiredError
+            ? '로그인이 끝났습니다. 다시 로그인해 주세요'
+            : '저장하지 못했습니다. 다시 해 주세요'
+        notify({ tone: 'warn', message, details: [] })
+      }
+      await refresh()
+    },
+    [notify, refresh],
+  )
+
+  const loadPages = useCallback(
+    async (docId: string) => {
+      await store.loadPages(docId)
+      await refresh()
+    },
+    [refresh],
+  )
+  const openOriginal = useCallback((doc: Pick<Doc, 'id' | 'file' | 'driveFileId'>) => store.openOriginal(doc), [])
 
   const chooseTopics = useCallback(
     async (names: string[]) => {
       if (!topicRequest) return
       setTopicRequest(null)
       if (names.length === 0) return
-      await store.addTopics(names)
-      const tagged = await applyTopics(store, names, ruleIds.current.slice(topicRequest.from))
-      await refresh()
+      let tagged: number | null = null
+      await change(async () => {
+        await store.addTopics(names)
+        tagged = await applyTopics(store, names, ruleIds.current.slice(topicRequest.from))
+      })
       if (tagged === 0) {
         notify({
           tone: 'warn',
@@ -147,26 +315,20 @@ export function useDocuments() {
         })
       }
     },
-    [notify, refresh, topicRequest],
+    [change, notify, topicRequest],
   )
 
   const removeTag = useCallback(
-    async (docId: string, name: string) => {
-      await store.removeTag(docId, name)
-      await refresh()
-    },
-    [refresh],
+    (docId: string, name: string) => change(() => store.removeTag(docId, name)),
+    [change],
   )
 
   const addTags = useCallback(
-    async (docId: string, raw: string) => {
-      await store.addTags(
-        docId,
-        parseTagInput(raw).map((name) => ({ name, source: 'manual' })),
-      )
-      await refresh()
+    (docId: string, raw: string) => {
+      const tags: Tag[] = parseTagInput(raw).map((name) => ({ name, source: 'manual' }))
+      return change(() => store.addTags(docId, tags))
     },
-    [refresh],
+    [change],
   )
 
   const links = useMemo(() => buildLinks(docs), [docs])
@@ -179,8 +341,12 @@ export function useDocuments() {
     toasts,
     topicRequest,
     availability,
-    unlockAi,
-    open,
+    email,
+    openSamples,
+    openLibrary,
+    logout,
+    loadPages,
+    openOriginal,
     importDocuments,
     chooseTopics,
     removeTag,

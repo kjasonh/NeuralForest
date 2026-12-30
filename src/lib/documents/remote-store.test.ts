@@ -1,0 +1,149 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { importFiles, resumeAnalysis, retrySaves } from '@/lib/import/import-files'
+import { DriveError, uploadOriginal } from '@/lib/drive/client'
+import { screenFiles } from '@/lib/import/files'
+import { createRemoteStore, splitPages } from './remote-store'
+import type { Doc, Tag } from './types'
+
+vi.mock('@/lib/drive/client', async (original) => ({
+  ...(await original<typeof import('@/lib/drive/client')>()),
+  uploadOriginal: vi.fn(),
+}))
+
+/** 서버를 흉내 냅니다. fail에 맞는 요청은 실패합니다. */
+let calls: { method: string; path: string; body: Record<string, unknown> }[]
+let library: { docs: object[]; topics: object }
+let fail: (method: string, path: string) => number | undefined
+
+const quiet = { onChange: async () => {}, onFileDone: () => {} }
+const md = (name: string, text: string) => new File([text], name)
+const law = '형법 형법 형법'
+
+beforeEach(() => {
+  calls = []
+  library = { docs: [], topics: { names: ['형법'], asked: true } }
+  fail = () => undefined
+  vi.mocked(uploadOriginal).mockReset().mockResolvedValue('drive-file-1')
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const path = url.replace('/api/', '')
+    const body = JSON.parse((init.body as string) ?? '{}') as Record<string, unknown>
+    calls.push({ method: init.method!, path, body })
+    const status = fail(init.method!, path)
+    if (status) return Response.json({ error: status === 409 ? 'duplicate' : 'failed' }, { status })
+    if (path === 'library') return Response.json(library)
+    if (path === 'documents') return Response.json({ state: 'created', id: body.id, driveFileId: null })
+    if (path.endsWith('/pages') && init.method === 'GET') return Response.json({ pages: [law] })
+    return Response.json({ tags: (body.tags as Tag[]) ?? [] })
+  })
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const sent = (method: string, end: string) => calls.filter((c) => c.method === method && c.path.endsWith(end))
+
+describe('저장', () => {
+  it('자리, 원본, 글자, 태그 순서로 저장한다', async () => {
+    const store = createRemoteStore()
+    const result = await importFiles(store, screenFiles([md('a.md', law)]), 'rule', quiet)
+    expect(result).toMatchObject({ added: 1, unsaved: [], interrupted: 0 })
+    expect(calls.map((c) => c.path.split('/').at(-1))).toEqual(['library', 'documents', 'original', 'pages', 'analysis'])
+    expect(sent('PUT', 'analysis')[0].body).toEqual({ status: 'done', tags: [{ name: '형법', source: 'rule' }] })
+    expect((await store.list())[0]).toMatchObject({ unsaved: false, driveFileId: 'drive-file-1', mode: 'rule' })
+  })
+
+  it('한 문서가 실패해도 나머지를 저장하고, 실패한 문서는 AI에 보내지 않는다 (ST-08)', async () => {
+    vi.mocked(uploadOriginal).mockRejectedValueOnce(new DriveError('disconnected'))
+    const store = createRemoteStore()
+    const result = await importFiles(store, screenFiles([md('a.md', law), md('b.md', '통계')]), 'ai', quiet)
+    expect(result.added).toBe(1)
+    expect(result.aiIds).toHaveLength(1)
+    expect(result.unsaved).toMatchObject([{ title: 'a', reason: 'disconnected', mode: 'ai' }])
+    const failed = (await store.list()).find((d) => d.title === 'a')
+    expect(failed?.unsaved).toBe(true)
+    expect(result.aiIds).not.toContain(failed?.id)
+
+    const again = await retrySaves(store, result.unsaved, quiet)
+    expect(again).toMatchObject({ added: 1, unsaved: [], aiIds: [failed?.id] })
+    expect((await store.list()).every((d) => !d.unsaved)).toBe(true)
+  })
+
+  it('저장하지 못한 파일을 다시 넣으면 중복으로 보지 않고 같은 자리에 저장한다', async () => {
+    vi.mocked(uploadOriginal).mockRejectedValueOnce(new DriveError('failed'))
+    const store = createRemoteStore()
+    const files = screenFiles([md('a.md', law)])
+    await importFiles(store, files, 'rule', quiet)
+    expect(await importFiles(store, files, 'rule', quiet)).toMatchObject({ added: 1, duplicates: 0 })
+    expect(await store.list()).toHaveLength(1)
+    expect(await importFiles(store, files, 'rule', quiet)).toMatchObject({ added: 0, duplicates: 1 })
+  })
+
+  it('다른 창에서 먼저 넣은 문서는 중복으로 세고 목록에서 뺀다', async () => {
+    fail = (method, path) => (method === 'POST' && path === 'documents' ? 409 : undefined)
+    const store = createRemoteStore()
+    expect(await importFiles(store, screenFiles([md('a.md', law)]), 'rule', quiet)).toMatchObject({
+      added: 0,
+      duplicates: 1,
+      unsaved: [],
+    })
+    expect(await store.list()).toEqual([])
+  })
+
+  it('저장이 끝나기 전에 직접 붙인 태그도 저장한다', async () => {
+    const store = createRemoteStore()
+    let tagged = false
+    const onChange = async () => {
+      if (tagged) return
+      tagged = true
+      await store.addTags((await store.list())[0].id, [{ name: '시험', source: 'manual' }])
+    }
+    await importFiles(store, screenFiles([md('a.md', '통계')]), 'rule', { ...quiet, onChange })
+    expect(sent('POST', '/tags').map((c) => c.body)).toEqual([{ tags: [{ name: '시험', source: 'manual' }] }])
+  })
+
+  it('태그를 저장하지 못해도 남은 파일은 계속 저장한다', async () => {
+    let first = true
+    fail = (_, path) => {
+      if (!path.endsWith('analysis') || !first) return undefined
+      first = false
+      return 500
+    }
+    const store = createRemoteStore()
+    const result = await importFiles(store, screenFiles([md('a.md', law), md('b.md', '통계')]), 'rule', quiet)
+    expect(result).toMatchObject({ added: 2, interrupted: 1 })
+    expect((await store.list()).map((d) => d.status)).toEqual(['analyzing', 'done'])
+  })
+})
+
+describe('이어서 분석', () => {
+  const saved = (id: string, mode: string, extra = {}) => ({
+    id,
+    title: id,
+    type: 'md',
+    hash: id,
+    driveFileId: 'drive-file-1',
+    addedAt: '2026-01-01T00:00:00.000Z',
+    status: 'analyzing',
+    mode,
+    saved: true,
+    tags: [],
+    ...extra,
+  })
+
+  it('"AI 없이 넣기"로 넣은 문서는 AI로 넘기지 않는다', async () => {
+    library.docs = [saved('a', 'ai'), saved('b', 'rule'), saved('c', 'ai', { saved: false }), saved('d', 'ai', { status: 'done' })]
+    const store = createRemoteStore()
+    expect(await resumeAnalysis(store, quiet)).toEqual({ aiIds: ['a'], ruleIds: ['b'], interrupted: 0 })
+    const byId = Object.fromEntries((await store.list()).map((d: Doc) => [d.id, d]))
+    expect(byId.b.status).toBe('done')
+    expect(byId.c.unsaved).toBe(true)
+  })
+})
+
+describe('splitPages', () => {
+  it('큰 글은 크기에 맞춰 나누고 쪽 번호를 지킨다', () => {
+    const chunks = splitPages(['가'.repeat(30), '나'.repeat(30), '다'], 200)
+    expect(chunks.map((chunk) => chunk.map((page) => page.no))).toEqual([[1], [2, 3]])
+  })
+  it('한 쪽이 너무 크면 저장할 수 없다', () => {
+    expect(() => splitPages(['가'.repeat(100)], 200)).toThrow('too_long')
+  })
+})

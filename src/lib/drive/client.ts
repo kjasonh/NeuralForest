@@ -13,7 +13,9 @@ let token: { value: string; expiresAt: number } | null = null
 async function accessToken(): Promise<string> {
   // 쓰는 도중에 끝나지 않도록 1분 일찍 새로 받습니다.
   if (token && token.expiresAt - 60_000 > Date.now()) return token.value
-  const response = await fetch('/api/drive/token', { method: 'POST' })
+  const response = await fetch('/api/drive/token', { method: 'POST' }).catch(() => {
+    throw new DriveError('failed')
+  })
   if (response.status === 409) throw new DriveError('disconnected')
   if (!response.ok) throw new DriveError('failed')
   const body = (await response.json()) as { accessToken: string; expiresIn: number }
@@ -21,17 +23,13 @@ async function accessToken(): Promise<string> {
   return token.value
 }
 
-export const forgetToken = () => {
-  token = null
-}
-
 async function call(url: string, init: RequestInit = {}): Promise<Response> {
-  const response = await fetch(url, {
-    ...init,
-    headers: { ...init.headers, authorization: `Bearer ${await accessToken()}` },
+  const authorization = `Bearer ${await accessToken()}`
+  const response = await fetch(url, { ...init, headers: { ...init.headers, authorization } }).catch(() => {
+    throw new DriveError('failed')
   })
   if (response.status === 401) {
-    forgetToken()
+    token = null
     throw new DriveError('disconnected')
   }
   if (!response.ok) throw new DriveError('failed')

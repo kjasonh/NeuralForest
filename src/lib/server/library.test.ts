@@ -26,6 +26,9 @@ beforeEach(async () => {
 })
 
 const input = (n: number, pageCount = 1) => ({
+  // 두 사람이 같은 문서를 넣는 시험이 있어 번호는 매번 새로 만듭니다.
+  id: crypto.randomUUID(),
+  mode: 'ai' as const,
   title: `문서 ${n}`,
   type: 'pdf' as const,
   hash: n.toString(16).padStart(64, '0'),
@@ -51,7 +54,7 @@ describe('저장하고 불러오기 (ST-02)', () => {
     ])
     const docs = await mine.list()
     expect(docs.map((d) => d.title)).toEqual(['문서 2', '문서 1'])
-    expect(docs[0]).toMatchObject({ ...input(2, 2), saved: true, status: 'done', driveFileId: 'drive-2' })
+    expect(docs[0]).toMatchObject({ title: '문서 2', pageCount: 2, mode: 'ai', saved: true, status: 'done', driveFileId: 'drive-2' })
     expect(docs[0].tags).toEqual([
       { name: '형법', source: 'ai' },
       { name: '가', source: 'ai' },
@@ -76,7 +79,7 @@ describe('저장하고 불러오기 (ST-02)', () => {
     await mine.attachOriginal(id, 'drive-1')
     await mine.savePages(id, [{ no: 1, text: '첫 쪽' }])
     expect((await mine.list())[0].saved).toBe(false)
-    expect(await mine.create(input(1, 2))).toEqual({ id, state: 'resumed' })
+    expect(await mine.create(input(1, 2))).toEqual({ id, state: 'resumed', driveFileId: 'drive-1' })
     await mine.savePages(id, [{ no: 2, text: '둘째 쪽' }])
     expect((await mine.list())[0].saved).toBe(true)
   })
@@ -94,6 +97,13 @@ describe('태그', () => {
     await mine.addTags(id, [{ name: '통계', source: 'manual' }])
     await mine.addTags(id, [{ name: '통계', source: 'ai' }])
     expect(await names()).toEqual([{ name: '통계', source: 'manual' }])
+  })
+
+  it('분석은 한 번만 끝나, 두 창에서 함께 해도 태그가 더 붙지 않는다 (AI-02)', async () => {
+    const id = await add(mine, 1)
+    const first = await mine.finishAnalysis(id, 'done', [{ name: '통계', source: 'ai' }])
+    expect(await mine.finishAnalysis(id, 'done', [{ name: '실험', source: 'ai' }])).toEqual(first)
+    expect(first).toEqual([{ name: '통계', source: 'ai' }])
   })
 
   it('고른 주제와 창을 띄웠는지를 기억한다', async () => {
@@ -181,8 +191,8 @@ describe('계정별 제한 (개발 계획 3-1)', () => {
 
   it('문서 수를 넘기면 거절한다', async () => {
     await query(
-      `insert into documents (user_id, title, type, hash, page_count, status)
-       select $1, 'x', 'md', lpad(to_hex(n + 100000), 64, '0'), 1, 'done' from generate_series(1, $2::int) n`,
+      `insert into documents (user_id, title, type, hash, page_count, status, mode)
+       select $1, 'x', 'md', lpad(to_hex(n + 100000), 64, '0'), 1, 'done', 'rule' from generate_series(1, $2::int) n`,
       [myId, LIMITS.documents],
     )
     expect(await mine.create(input(1))).toEqual({ state: 'full' })

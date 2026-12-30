@@ -1,10 +1,8 @@
-import { useState, type FormEvent } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
 import { X } from 'lucide-react'
-import { Button } from '@/components/ui/button'
 import type { Availability } from '@/lib/ai/contract'
+import type { ImportMode } from '@/lib/documents/types'
 import type { ExcludeReason, ScreenedFiles } from '@/lib/import/files'
-import type { ImportMode } from '@/lib/import/import-files'
 import { cn } from '@/lib/utils'
 
 interface Props {
@@ -12,7 +10,8 @@ interface Props {
   files: ScreenedFiles | null
   /** AI를 쓸 수 있는지. 확인 중이면 null입니다. */
   availability: Availability | null
-  onUnlock: (key: string) => Promise<'ok' | 'wrong' | 'failed'>
+  /** 로그인해서 서버와 드라이브에 저장되는지 */
+  persistent: boolean
   onClose: () => void
   onImport: (files: ScreenedFiles, mode: ImportMode) => void
 }
@@ -23,7 +22,7 @@ const EXCLUDE_TEXT: Record<ExcludeReason, string> = {
   too_many: '30개를 넘어 제외',
 }
 
-export function AddDialog({ files, availability, onUnlock, onClose, onImport }: Props) {
+export function AddDialog({ files, availability, persistent, onClose, onImport }: Props) {
   const offersAi = availability !== 'region' && availability !== 'off'
 
   const choose = (mode: ImportMode) => {
@@ -91,7 +90,7 @@ export function AddDialog({ files, availability, onUnlock, onClose, onImport }: 
                   {availability === 'ready'
                     ? '앞부분 1만 자를 제미나이로 보냄'
                     : availability === 'locked'
-                      ? '접근 키를 넣으면 쓸 수 있음'
+                      ? '로그인하면 쓸 수 있음'
                       : '쓸 수 있는지 확인하는 중'}
                 </span>
               </button>
@@ -105,61 +104,13 @@ export function AddDialog({ files, availability, onUnlock, onClose, onImport }: 
               <span className="mt-1 block text-xs text-sub">브라우저 안에서 간이 태그만 붙임</span>
             </button>
           </div>
-          {availability === 'locked' && <AccessKeyForm onUnlock={onUnlock} />}
+          {persistent && (
+            <p className="mt-4 text-xs leading-relaxed text-sub">
+              뽑은 글자와 태그는 서버에, 원본은 내 구글 드라이브에 저장됩니다.
+            </p>
+          )}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>
-  )
-}
-
-const UNLOCK_ERROR = {
-  wrong: '접근 키가 맞지 않습니다',
-  failed: '접근 키를 확인하지 못했습니다. 잠시 뒤 다시 해 주세요',
-}
-
-/** 로그인이 생기기 전까지 만드는 사람만 AI를 쓰게 하는 칸입니다. 페이즈 6B에서 없앱니다. */
-function AccessKeyForm({ onUnlock }: Pick<Props, 'onUnlock'>) {
-  const [key, setKey] = useState('')
-  const [checking, setChecking] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault()
-    setChecking(true)
-    setError(null)
-    const result = await onUnlock(key)
-    if (result !== 'ok') setError(UNLOCK_ERROR[result])
-    setChecking(false)
-  }
-
-  return (
-    <form onSubmit={submit} className="mt-4 border-t border-line pt-4">
-      <label htmlFor="access-key" className="text-xs text-sub">
-        접근 키 (시험 기간에만 필요합니다)
-      </label>
-      <div className="mt-1.5 flex gap-2">
-        <input
-          id="access-key"
-          type="password"
-          autoComplete="off"
-          value={key}
-          onChange={(event) => setKey(event.target.value)}
-          aria-invalid={error !== null}
-          aria-describedby="access-key-error"
-          className="h-9 min-w-0 flex-1 rounded-md border border-line bg-bg px-3 text-[13px] text-text focus-visible:border-rose focus-visible:outline-none"
-        />
-        <Button
-          type="submit"
-          variant="outline"
-          disabled={checking || key.trim() === ''}
-          className="h-9 rounded-md border-line bg-transparent px-4 text-xs text-text hover:bg-hover"
-        >
-          확인
-        </Button>
-      </div>
-      <p id="access-key-error" role="alert" className="mt-1.5 text-xs text-accent-text">
-        {error}
-      </p>
-    </form>
   )
 }

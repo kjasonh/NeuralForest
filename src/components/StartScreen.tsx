@@ -2,22 +2,41 @@ import dynamic from 'next/dynamic'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { Button } from '@/components/ui/button'
 import { EXAMPLE_LINKS, EXAMPLE_NODES } from '@/lib/example-graph'
+import type { LibraryStatus } from '@/lib/documents/use-documents'
 import type { Theme } from '@/lib/theme'
+import { cn } from '@/lib/utils'
 
 const GraphCanvas = dynamic(() => import('@/components/GraphCanvas').then((m) => m.GraphCanvas), {
   ssr: false,
 })
 
-// 페이즈 6까지 로그인 버튼 자리에 개발용 "샘플 열기"를 둡니다. 개인정보 안내 링크도 그때 안내 페이지와 함께 넣습니다.
+const MAIN_BUTTON = 'h-12 rounded-md bg-rose px-7 text-[15px] font-semibold text-rose-ink hover:bg-pink'
+
+const LOGIN_ERROR: Record<string, string> = {
+  failed: '로그인하지 못했습니다. 다시 눌러 주세요.',
+  drive_denied: '원본을 저장하려면 구글 드라이브 권한이 필요합니다. 다시 로그인하면서 권한을 허용해 주세요.',
+}
+
+// 개발용 "샘플 열기"는 페이즈 6D에서 없애고, 개인정보 안내 링크를 넣습니다.
 interface Props {
   theme: Theme
   onToggleTheme: () => void
   onOpenSamples: () => void
-  loading: boolean
-  failed: boolean
+  onRetry: () => void
+  status: LibraryStatus
+  /** 로그인하고 돌아왔을 때 주소에 붙은 실패 이유 */
+  loginError: string | null
 }
 
-export function StartScreen({ theme, onToggleTheme, onOpenSamples, loading, failed }: Props) {
+export function StartScreen({ theme, onToggleTheme, onOpenSamples, onRetry, status, loginError }: Props) {
+  const busy = status === 'checking' || status === 'loading'
+  const error =
+    status === 'library_error'
+      ? '보관함을 열지 못했습니다. 잠시 뒤 다시 열어 주세요.'
+      : status === 'samples_error'
+        ? '샘플을 불러오지 못했습니다. 다시 눌러 주세요.'
+        : loginError && (LOGIN_ERROR[loginError] ?? LOGIN_ERROR.failed)
+
   return (
     <div className="relative h-full overflow-hidden bg-bg">
       <ThemeToggle
@@ -42,16 +61,36 @@ export function StartScreen({ theme, onToggleTheme, onOpenSamples, loading, fail
             <br />
             비슷한 문서끼리 그래프로 이어 줍니다.
           </p>
-          <Button
-            onClick={onOpenSamples}
-            disabled={loading}
-            className="mt-8 h-12 rounded-md bg-rose px-7 text-[15px] font-semibold text-rose-ink hover:bg-pink"
-          >
-            샘플 열기
-          </Button>
-          {failed && (
-            <p role="alert" className="mt-3 text-[13px] text-accent-text">
-              샘플을 불러오지 못했습니다. 다시 눌러 주세요.
+          <div className="mt-8 flex h-12 items-center gap-3">
+            {busy ? (
+              <p role="status" className="text-[15px] text-sub">
+                여는 중입니다
+              </p>
+            ) : (
+              <>
+                {status === 'library_error' ? (
+                  <Button onClick={onRetry} className={MAIN_BUTTON}>
+                    다시 열기
+                  </Button>
+                ) : (
+                  // 다른 사이트로 나가는 주소라 화면 이동이 아니라 보통 링크로 엽니다.
+                  <a href="/api/auth/login" className={cn('inline-flex items-center', MAIN_BUTTON)}>
+                    구글로 로그인
+                  </a>
+                )}
+                <Button
+                  variant="outline"
+                  onClick={onOpenSamples}
+                  className="h-12 rounded-md border-line bg-transparent px-5 text-[15px] text-text hover:bg-hover"
+                >
+                  샘플 열기
+                </Button>
+              </>
+            )}
+          </div>
+          {!busy && error && (
+            <p role="alert" className="mt-3 text-[13px] leading-relaxed text-accent-text">
+              {error}
             </p>
           )}
 

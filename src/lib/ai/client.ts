@@ -1,6 +1,6 @@
 import { FAILURE_REASONS, type Availability, type FailureReason, type TagRequest } from './contract'
 
-/** ip_limit은 방화벽이 막은 것, denied는 접근 키가 없거나 만료된 것입니다. */
+/** ip_limit은 방화벽이 막은 것, denied는 로그인하지 않았거나 로그인이 끝난 것입니다. */
 export type Failure = FailureReason | 'ip_limit' | 'denied'
 export type Answer = { tags: string[] } | { failure: Failure }
 
@@ -11,19 +11,6 @@ export async function fetchAvailability(): Promise<Availability> {
     return response.ok && availability ? availability : 'off'
   } catch {
     return 'off'
-  }
-}
-
-export async function unlock(key: string): Promise<'ok' | 'wrong' | 'failed'> {
-  try {
-    const response = await fetch('/api/access', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ key }),
-    })
-    return response.ok ? 'ok' : response.status === 401 ? 'wrong' : 'failed'
-  } catch {
-    return 'failed'
   }
 }
 
