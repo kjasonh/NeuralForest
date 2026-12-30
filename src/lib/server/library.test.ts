@@ -143,6 +143,114 @@ describe('주인 확인 (ST-04)', () => {
   })
 })
 
+describe('카드팩', () => {
+  const tagged = async (library: Library, n: number, names: string[], text = '본문') => {
+    const id = await add(library, n, [text])
+    await library.finishAnalysis(id, 'done', names.map((name) => ({ name, source: 'ai' })), `설명 ${n}`)
+    return id
+  }
+
+  it('한 줄 설명과 대표 팩, 큰 팩을 저장하고 다시 불러온다', async () => {
+    const a = await tagged(mine, 1, ['통계', '실험설계'], '통계 통계 통계 통계')
+    const b = await tagged(mine, 2, ['통계', '실험설계', '혼자'])
+    const { packs, homes } = await mine.organize([a, b])
+    expect(packs).toHaveLength(1)
+    expect(new Set(packs[0].tags)).toEqual(new Set(['통계', '실험설계']))
+    expect(homes[a]).toEqual({ name: '통계', why: 'said' })
+    expect(await mine.packs()).toEqual([{ ...packs[0], tags: expect.any(Array), locked: false, name: null }])
+    const docs = await mine.list()
+    expect(docs.find((d) => d.id === a)).toMatchObject({ summary: '설명 1', home: { name: '통계', why: 'said' }, tierPick: null })
+    expect(docs.find((d) => d.id === b)!.home).toEqual(homes[b])
+  })
+
+  it('색은 처음 한 번만 정하고, 새 큰 팩은 다른 색을 쓴다 (CP-03)', async () => {
+    await tagged(mine, 1, ['통계'])
+    await tagged(mine, 2, ['통계'])
+    const [first] = (await mine.organize([])).packs
+    for (let n = 3; n < 9; n++) await tagged(mine, n, [`주제${n >> 1}`])
+    const { packs } = await mine.organize([])
+    expect(packs.length).toBeGreaterThan(2)
+    expect(packs.find((g) => g.id === first.id)!.color).toBe(first.color)
+    expect(new Set(packs.map((g) => g.color)).size).toBe(packs.length)
+    expect((await mine.organize([])).packs).toEqual(packs)
+  })
+
+  it('바꾼 이름과 색은 문서를 더 넣어도 남는다', async () => {
+    await tagged(mine, 1, ['통계'])
+    await tagged(mine, 2, ['통계'])
+    const [pack] = (await mine.organize([])).packs
+    expect(await mine.updatePack(pack.id, { name: '내 연구' })).toBe(true)
+    expect(await mine.updatePack(pack.id, { color: 11 })).toBe(true)
+    await tagged(mine, 3, ['통계', '실험설계'])
+    await tagged(mine, 4, ['통계', '실험설계'])
+    await mine.organize([])
+    expect((await mine.packs()).find((g) => g.id === pack.id)).toMatchObject({ name: '내 연구', color: 11, locked: true })
+    await mine.updatePack(pack.id, { name: null })
+    expect((await mine.packs()).find((g) => g.id === pack.id)).toMatchObject({ name: null, color: 11 })
+  })
+
+  it('직접 고른 대표와 등급은 남고, 그 태그를 지우면 다시 정한다 (CP-04, CP-05)', async () => {
+    const a = await tagged(mine, 1, ['통계', '실험설계'], '통계 통계 통계 통계')
+    await tagged(mine, 2, ['통계', '실험설계'])
+    await mine.organize([a])
+    expect(await mine.pickHome(a, '없는 태그')).toBe(false)
+    expect(await mine.pickHome(a, '실험설계')).toBe(true)
+    expect(await mine.pickTier(a, 0)).toBe(true)
+    await mine.organize([a])
+    const find = async () => (await mine.list()).find((d) => d.id === a)!
+    expect(await find()).toMatchObject({ home: { name: '실험설계', why: 'manual' }, tierPick: 0 })
+    await mine.removeTag(a, '실험설계')
+    await mine.organize([a])
+    expect((await find()).home).toEqual({ name: '통계', why: 'one' })
+    await mine.pickTier(a, null)
+    expect((await find()).tierPick).toBeNull()
+  })
+
+  it('팩이 사라지면 큰 팩과 대표 팩도 비운다', async () => {
+    const a = await tagged(mine, 1, ['통계'])
+    const b = await tagged(mine, 2, ['통계'])
+    await mine.organize([a, b])
+    await mine.deleteDocument(b)
+    expect(await mine.organize([])).toEqual({ packs: [], homes: { [a]: null } })
+    expect(await query('select 1 from big_packs')).toEqual([])
+    expect((await mine.list())[0].home).toBeNull()
+  })
+
+  it('첫 쪽 그림을 저장하고, 목록에는 있는지만 알린다', async () => {
+    const id = await add(mine, 1)
+    const image = Buffer.from([1, 2, 255, 0])
+    expect(await mine.preview(id)).toBeNull()
+    expect(await mine.savePreview(id, image, 640, 900)).toBe(true)
+    expect(await mine.preview(id)).toEqual(image)
+    expect((await mine.list())[0].hasPreview).toBe(true)
+  })
+
+  it('MD는 본문의 앞부분만 목록에 담는다', async () => {
+    const created = await mine.create({ ...input(1), type: 'md' })
+    await mine.savePages('id' in created ? created.id : '', [{ no: 1, text: '가'.repeat(2000) }])
+    expect((await mine.list())[0].excerpt).toBe('가'.repeat(500))
+  })
+
+  it('다른 계정은 내 팩, 그림, 대표, 등급을 보거나 바꿀 수 없다 (ST-04)', async () => {
+    const a = await tagged(mine, 1, ['통계'])
+    await tagged(mine, 2, ['통계'])
+    const [pack] = (await mine.organize([])).packs
+    await mine.savePreview(a, Buffer.from('그림'), 640, 900)
+    const before = [await mine.list(), await mine.packs()]
+
+    expect(await theirs.packs()).toEqual([])
+    expect(await theirs.organize([a])).toEqual({ packs: [], homes: {} })
+    expect(await theirs.updatePack(pack.id, { name: '남의 이름', color: 0 })).toBe(false)
+    expect(await theirs.pickHome(a, '통계')).toBe(false)
+    expect(await theirs.pickTier(a, 0)).toBe(false)
+    expect(await theirs.preview(a)).toBeNull()
+    expect(await theirs.savePreview(a, Buffer.from('남'), 1, 1)).toBe(false)
+
+    expect([await mine.list(), await mine.packs()]).toEqual(before)
+    expect(await mine.preview(a)).toEqual(Buffer.from('그림'))
+  })
+})
+
 describe('지우기', () => {
   it('문서를 지우면 글자와 태그도 사라지고 원본 번호를 돌려준다 (ST-05)', async () => {
     const id = await add(mine, 1)
@@ -156,12 +264,16 @@ describe('지우기', () => {
   it('계정을 지우면 그 사람의 기록만 모두 사라진다 (ST-06)', async () => {
     const id = await add(mine, 1)
     await mine.addTags(id, [{ name: '통계', source: 'ai' }])
+    await add(mine, 2).then((other) => mine.addTags(other, [{ name: '통계', source: 'ai' }]))
+    await mine.organize([id])
+    await mine.savePreview(id, Buffer.from('그림'), 1, 1)
     await add(theirs, 1)
     await mine.deleteAccount()
     expect(await userEmail(query, myId)).toBeNull()
-    for (const table of ['documents', 'tags']) expect(await query(`select 1 from ${table} where user_id = $1`, [myId])).toEqual([])
+    for (const table of ['documents', 'tags', 'big_packs']) expect(await query(`select 1 from ${table} where user_id = $1`, [myId])).toEqual([])
     expect(await query('select 1 from document_pages')).toHaveLength(1)
     expect(await query('select 1 from document_tags')).toEqual([])
+    expect(await query('select 1 from document_previews')).toEqual([])
     expect(await theirs.list()).toHaveLength(1)
   })
 })
@@ -182,6 +294,9 @@ describe('계정별 제한 (개발 계획 3-1)', () => {
     expect(await mine.savePages(id, [{ no: 1, text: half }])).toBe(true)
     expect(await mine.savePages(id, [{ no: 2, text: `${half}a` }])).toBe(false)
     expect((await mine.list())[0].saved).toBe(false)
+    // 첫 쪽 그림도 같은 저장량에 넣어 셉니다.
+    expect(await mine.savePreview(id, Buffer.from('그림'), 1, 1)).toBe(true)
+    expect(await mine.savePages(id, [{ no: 2, text: half }])).toBe(false)
   }, 30_000)
 
   it('전체 쪽수를 넘는 쪽은 저장하지 않는다', async () => {

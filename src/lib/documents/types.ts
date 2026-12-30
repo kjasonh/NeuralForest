@@ -1,5 +1,7 @@
 /** 문서 자료의 모양입니다. PRD 10-2를 따릅니다. */
 
+import type { Home, Tier } from '@/lib/packs/types'
+
 export type TagSource = 'ai' | 'rule' | 'manual'
 export type DocType = 'pdf' | 'md'
 export type DocStatus = 'analyzing' | 'done' | 'no_text'
@@ -30,6 +32,17 @@ export interface Doc {
   tags: Tag[]
   /** 쪽별로 뽑은 글자. MD는 한 칸에 모두 담습니다. 아직 불러오지 않았으면 비어 있습니다. */
   pages: string[]
+  pageCount: number
+  /** 카드에 보여 줄 MD 본문의 앞부분 */
+  excerpt: string
+  /** 한 줄 설명 */
+  summary: string
+  /** 대표 팩 */
+  home: Home | null
+  /** 직접 고른 카드 등급. 없으면 자동입니다. */
+  tierPick: Tier | null
+  /** PDF 첫 쪽 그림이 있는지 */
+  hasPreview: boolean
 }
 
 export interface TagCount {

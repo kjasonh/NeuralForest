@@ -1,6 +1,8 @@
 import { downloadOriginal, DriveError, uploadOriginal } from '@/lib/drive/client'
 import { mergeTags, sortByAddedAt } from './rules'
-import { SaveError, type DocumentStore, type SaveInput, type Topics } from './store'
+import type { BigPack, Home } from '@/lib/packs/types'
+import { createPreviewCache, toBase64 } from './preview'
+import { createPreviewUrls, SaveError, type DocumentStore, type SaveInput, type Topics } from './store'
 import type { Doc, Tag } from './types'
 
 /*
@@ -55,7 +57,20 @@ type ServerDoc = Omit<Doc, 'file' | 'pages' | 'unsaved'> & { saved: boolean }
 
 const KEEP_OPEN = 5
 
-export function createRemoteStore(): DocumentStore {
+/** owner는 첫 쪽 그림을 브라우저에 보관할 때 계정을 나누는 이름입니다. */
+export function createRemoteStore(owner = ''): DocumentStore {
+  let packs: BigPack[] = []
+  const cache = createPreviewCache(owner)
+  const previews = createPreviewUrls(async (docId) => {
+    const kept = await cache.read(docId)
+    if (kept) return kept
+    const response = await fetch(`/api/documents/${docId}/preview`)
+    if (response.status === 404) return null
+    if (!response.ok) throw new ApiError(response.status, 'failed')
+    const image = await response.blob()
+    await cache.write(docId, image)
+    return image
+  })
   let loading: Promise<void> | null = null
   let docs: Doc[] = []
   let topics: Topics = { names: [], asked: false }
@@ -65,9 +80,10 @@ export function createRemoteStore(): DocumentStore {
   const opened = new Map<string, Promise<string>>()
 
   const ready = () => {
-    loading ??= api<{ docs: ServerDoc[]; topics: Topics }>('GET', 'library').then(
+    loading ??= api<{ docs: ServerDoc[]; packs: BigPack[]; topics: Topics }>('GET', 'library').then(
       (library) => {
         docs = library.docs.map(({ saved, ...doc }) => ({ ...doc, file: '', pages: [], unsaved: !saved }))
+        packs = library.packs
         topics = library.topics
       },
       (error) => {
@@ -82,7 +98,7 @@ export function createRemoteStore(): DocumentStore {
     docs = docs.map((d) => (d.id === docId ? change(d) : d))
   }
 
-  async function save(doc: Doc, { file, pages, mode }: SaveInput): Promise<string> {
+  async function save(doc: Doc, { file, pages, mode, preview }: SaveInput): Promise<string> {
     // 보낼 수 없는 글이면 드라이브에 올리기 전에 멈춥니다.
     const chunks = splitPages(pages)
     const created = await api<{ id: string; driveFileId: string | null }>('POST', 'documents', {
@@ -105,6 +121,15 @@ export function createRemoteStore(): DocumentStore {
     update(doc.id, (d) => ({ ...d, id: created.id, driveFileId, pages, mode, unsaved: false }))
     const early = docs.find((d) => d.id === created.id)?.tags ?? []
     if (early.length > 0) await api('POST', `${path}/tags`, { tags: early })
+    if (preview) {
+      previews.move(doc.id, created.id)
+      void cache.write(created.id, preview.image)
+      const { width, height } = preview
+      // 그림은 없어도 되므로 저장 실패로 보지 않습니다.
+      await toBase64(preview.image)
+        .then((image) => api('PUT', `${path}/preview`, { image, width, height }))
+        .catch(() => {})
+    }
     return created.id
   }
 
@@ -185,10 +210,10 @@ export function createRemoteStore(): DocumentStore {
       update(docId, (d) => ({ ...d, tags: d.tags.filter((t) => t.name !== name) }))
     },
 
-    async saveAnalysis(docId, { pages, status }, tags) {
+    async saveAnalysis(docId, { pages, status, summary }, tags) {
       if (status === 'analyzing') return update(docId, (d) => ({ ...d, pages, status }))
-      const answer = await api<{ tags: Tag[] }>('PUT', `documents/${docId}/analysis`, { status, tags })
-      update(docId, (d) => ({ ...d, pages, status, tags: answer.tags }))
+      const answer = await api<{ tags: Tag[] }>('PUT', `documents/${docId}/analysis`, { status, tags, summary })
+      update(docId, (d) => ({ ...d, pages, status, summary, tags: answer.tags }))
     },
 
     getTopics: async () => topics,
@@ -199,6 +224,31 @@ export function createRemoteStore(): DocumentStore {
     async addTopics(names) {
       await api('POST', 'topics', { names })
       topics = { ...topics, names: [...new Set([...topics.names, ...names])] }
+    },
+    async showPreview(docId, { image }) {
+      previews.set(docId, image)
+      update(docId, (d) => ({ ...d, hasPreview: true }))
+    },
+    loadPreview: (docId) => previews.get(docId),
+    packs: async () => packs,
+    async organize(docIds) {
+      const answer = await api<{ packs: BigPack[]; homes: Record<string, Home | null> }>('POST', 'packs', {
+        docIds: docIds.filter((id) => !local.has(id)),
+      })
+      packs = answer.packs
+      docs = docs.map((d) => (d.id in answer.homes ? { ...d, home: answer.homes[d.id] } : d))
+    },
+    async updatePack(packId, change) {
+      await api('PUT', `packs/${packId}`, { ...change, ...(change.name === null && { name: '' }) })
+      packs = packs.map((g) => (g.id === packId ? { ...g, ...change, locked: true } : g))
+    },
+    async pickHome(docId, name) {
+      await api('PUT', `documents/${docId}/card`, { home: name })
+      update(docId, (d) => ({ ...d, home: { name, why: 'manual' } }))
+    },
+    async pickTier(docId, tierPick) {
+      await api('PUT', `documents/${docId}/card`, { tier: tierPick })
+      update(docId, (d) => ({ ...d, tierPick }))
     },
   }
 }

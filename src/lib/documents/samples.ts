@@ -1,5 +1,6 @@
-import { isScanned } from './rules'
+import { excerptOf, isScanned } from './rules'
 import data from './sample-data.json'
+import { firstSentence } from './summary'
 import type { Doc, DocType } from './types'
 
 /*
@@ -13,12 +14,22 @@ async function readText(url: string): Promise<string> {
   return response.text()
 }
 
+/** 샘플 PDF의 첫 쪽 그림은 볼 때 그립니다. */
+export async function drawSamplePreview(doc: Doc): Promise<Blob | null> {
+  if (doc.type !== 'pdf' || !doc.file) return null
+  const { openFile } = await import('@/lib/import/read')
+  const response = await fetch(doc.file)
+  const opened = await openFile('sample.pdf', await response.arrayBuffer())
+  return (await opened.readPreview())?.image ?? null
+}
+
 export function loadSamples(): Promise<Doc[]> {
   return Promise.all(
     data.map(async (sample) => {
       const type = sample.type as DocType
       const file = `/samples/${encodeURIComponent(sample.fileName)}`
       const pages = sample.pages ?? [await readText(file)]
+      const status = isScanned(type, pages) ? 'no_text' : 'done'
       return {
         id: sample.id,
         title: sample.title,
@@ -26,9 +37,15 @@ export function loadSamples(): Promise<Doc[]> {
         file,
         hash: sample.hash,
         addedAt: sample.addedAt,
-        status: isScanned(type, pages) ? 'no_text' : 'done',
+        status,
         tags: sample.tags.map((name) => ({ name, source: 'ai' as const })),
         pages,
+        pageCount: pages.length,
+        excerpt: excerptOf(type, pages),
+        summary: firstSentence(pages, status),
+        home: null,
+        tierPick: null,
+        hasPreview: type === 'pdf',
       }
     }),
   )

@@ -1,4 +1,7 @@
 import { mergeTags, sortByAddedAt } from './rules'
+import { organize } from '@/lib/packs/organize'
+import type { BigPack, Tier } from '@/lib/packs/types'
+import type { Preview } from './preview'
 import type { Doc, ImportMode, Tag } from './types'
 
 /** 사용자가 처음에 고른 주제와, 주제 고르기 창을 이미 띄웠는지입니다. (PRD 10-3) */
@@ -11,6 +14,7 @@ export interface SaveInput {
   file: File
   pages: string[]
   mode: ImportMode
+  preview: Preview | null
 }
 
 export type SaveFailure = 'disconnected' | 'login' | 'full' | 'too_long' | 'failed' | 'duplicate'
@@ -40,15 +44,63 @@ export interface DocumentStore {
   addTags(docId: string, tags: Tag[]): Promise<void>
   /** 지운 이름을 기억해, 앱이 다시 붙이지 않게 합니다. (AI-03) */
   removeTag(docId: string, name: string): Promise<void>
-  /** 뽑은 글자, 태그, 상태를 저장합니다. 그사이 직접 붙인 태그는 남깁니다. */
-  saveAnalysis(docId: string, result: Pick<Doc, 'pages' | 'status'>, tags: Tag[]): Promise<void>
+  /** 뽑은 글자, 한 줄 설명, 태그, 상태를 저장합니다. 그사이 직접 붙인 태그는 남깁니다. */
+  saveAnalysis(docId: string, result: Pick<Doc, 'pages' | 'status' | 'summary'>, tags: Tag[]): Promise<void>
   getTopics(): Promise<Topics>
   /** 주제 고르기 창은 한 번만 띄웁니다. 띄우는 순간에 부릅니다. (RT-04) */
   markTopicsAsked(): Promise<void>
   addTopics(names: string[]): Promise<void>
+  /** 방금 만든 첫 쪽 그림을 카드에 보여 줍니다. 저장은 persist가 합니다. */
+  showPreview(docId: string, preview: Preview): Promise<void>
+  /** 첫 쪽 그림의 주소. 없거나 받지 못하면 null입니다. */
+  loadPreview(docId: string): Promise<string | null>
+  packs(): Promise<BigPack[]>
+  /** 큰 팩과 대표 팩을 다시 맞춥니다. docIds는 새로 넣었거나 태그를 고친 문서입니다. */
+  organize(docIds: string[]): Promise<void>
+  /** 큰 팩의 이름이나 색을 직접 바꿉니다. 이름이 null이면 든 카드팩의 이름을 씁니다. */
+  updatePack(packId: string, change: { name?: string | null; color?: number }): Promise<void>
+  pickHome(docId: string, name: string): Promise<void>
+  pickTier(docId: string, tier: Tier | null): Promise<void>
 }
 
-export function createMemoryStore(loadInitial: () => Promise<Doc[]>): DocumentStore {
+/** 첫 쪽 그림의 주소를 한 번만 만들어 씁니다. */
+export function createPreviewUrls(load: (docId: string) => Promise<Blob | null>) {
+  const urls = new Map<string, Promise<string | null>>()
+  return {
+    set: (docId: string, image: Blob) => void urls.set(docId, Promise.resolve(URL.createObjectURL(image))),
+    /** 저장하면서 문서 번호가 바뀌었을 때 */
+    move(from: string, to: string) {
+      const url = urls.get(from)
+      if (url && from !== to) urls.set(to, url)
+    },
+    get(docId: string) {
+      let url = urls.get(docId)
+      if (!url) {
+        url = load(docId).then(
+          (image) => image && URL.createObjectURL(image),
+          () => {
+            // 받지 못한 것은 기억하지 않아 다음에 다시 받습니다.
+            urls.delete(docId)
+            return null
+          },
+        )
+        urls.set(docId, url)
+      }
+      return url
+    },
+  }
+}
+
+export function createMemoryStore(
+  loadInitial: () => Promise<Doc[]>,
+  drawPreview: (doc: Doc) => Promise<Blob | null> = async () => null,
+): DocumentStore {
+  let packs: BigPack[] = []
+  let lastPack = 0
+  const previews = createPreviewUrls(async (docId) => {
+    const doc = docs.find((d) => d.id === docId)
+    return doc ? drawPreview(doc) : null
+  })
   let loading: Promise<void> | null = null
   let docs: Doc[] = []
   // DB에서는 document_tags의 "지운 시각"이 됩니다.
@@ -107,5 +159,28 @@ export function createMemoryStore(loadInitial: () => Promise<Doc[]>): DocumentSt
     async addTopics(names) {
       topics = { ...topics, names: [...new Set([...topics.names, ...names])] }
     },
+    showPreview(docId, { image }) {
+      previews.set(docId, image)
+      return update(docId, (d) => ({ ...d, hasPreview: true }))
+    },
+    loadPreview: (docId) => previews.get(docId),
+    packs: async () => packs,
+    async organize(docIds) {
+      await ready()
+      const result = await organize({
+        docs,
+        saved: packs,
+        changed: new Set(docIds),
+        newId: () => `pack-${++lastPack}`,
+        readTexts: async (ids) => new Map(docs.filter((d) => ids.includes(d.id)).map((d) => [d.id, d.pages.join(' ')])),
+      })
+      packs = result.packs
+      docs = docs.map((d) => (result.homes.has(d.id) ? { ...d, home: result.homes.get(d.id)! } : d))
+    },
+    async updatePack(packId, change) {
+      packs = packs.map((g) => (g.id === packId ? { ...g, ...change, locked: true } : g))
+    },
+    pickHome: (docId, name) => update(docId, (d) => ({ ...d, home: { name, why: 'manual' } })),
+    pickTier: (docId, tierPick) => update(docId, (d) => ({ ...d, tierPick })),
   }
 }

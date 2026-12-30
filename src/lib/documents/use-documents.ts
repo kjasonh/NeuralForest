@@ -20,9 +20,13 @@ import {
   summarizeUnsaved,
   type Notice,
 } from '@/lib/import/summary'
+import { cardPacks, needsHome } from '@/lib/packs/rules'
+import { nextColor } from '@/lib/packs/palette'
+import type { BigPack, Tier } from '@/lib/packs/types'
+import { clearPreviews } from './preview'
 import { createRemoteStore, LoginRequiredError } from './remote-store'
 import { buildLinks, parseTagInput } from './rules'
-import { loadSamples } from './samples'
+import { drawSamplePreview, loadSamples } from './samples'
 import { createMemoryStore, type DocumentStore } from './store'
 import type { Doc, ImportMode, Tag } from './types'
 
@@ -47,15 +51,23 @@ export interface TopicRequest {
 }
 
 // 로그인하면 DB와 드라이브 저장소로 바뀝니다. 샘플은 페이즈 6D에서 뺍니다.
-let store: DocumentStore = createMemoryStore(loadSamples)
+let store: DocumentStore = createMemoryStore(loadSamples, drawSamplePreview)
 const tag = createTagger(sendTagRequest)
 let lastToastId = 0
 
 /** 여러 창에서 함께 보내면 제미나이의 분당 한도를 넘으므로, 한 창씩 차례로 분석합니다. */
 const withAiLock = (work: () => Promise<void>) => navigator.locks.request('neuralforest-ai', work)
 
+/** 큰 팩에 들지 않은 팩이 있거나 대표 팩이 맞지 않으면 다시 맞춰야 합니다. 맞추다 끊긴 때를 위한 확인입니다. */
+function isUnsorted(docs: Doc[], packs: BigPack[]): boolean {
+  const members = cardPacks(docs)
+  const placed = new Set(packs.flatMap((g) => g.tags))
+  return [...members.keys()].some((name) => !placed.has(name)) || docs.some((d) => needsHome(d, members, false))
+}
+
 export function useDocuments() {
   const [docs, setDocs] = useState<Doc[]>([])
+  const [packs, setPacks] = useState<BigPack[]>([])
   const [status, setStatus] = useState<LibraryStatus>('checking')
   /** 로그인한 사람의 이메일. 샘플을 열었으면 null입니다. */
   const [email, setEmail] = useState<string | null>(null)
@@ -71,7 +83,23 @@ export function useDocuments() {
   const ruleIds = useRef<string[]>([])
   const saving = useRef(false)
 
-  const refresh = useCallback(async () => setDocs(await store.list()), [])
+  const refresh = useCallback(async () => {
+    const [list, saved] = await Promise.all([store.list(), store.packs()])
+    setDocs(list)
+    setPacks(saved)
+  }, [])
+  /** 문서나 태그가 바뀐 뒤에 팩을 다시 맞춥니다. 실패하면 다음에 열 때 다시 합니다. */
+  const organize = useCallback(
+    async (docIds: string[]) => {
+      try {
+        await store.organize(docIds)
+      } catch {
+        return
+      }
+      await refresh()
+    },
+    [refresh],
+  )
   const notify = useCallback(
     (notice: Notice, action?: ToastData['action']) =>
       setToasts((list) => [...list, { ...notice, action, id: ++lastToastId }]),
@@ -136,6 +164,7 @@ export function useDocuments() {
             if (ai.interrupted > 0) notify(summarizeInterrupted(ai.interrupted))
             if (ai.stop === 'region') setAvailability('region')
             if (ai.stop === 'denied') setAvailability('locked')
+            await organize(docIds)
             await askTopicsOnce(ai.ruleIds)
           } catch (error) {
             failImport(progress, error)
@@ -143,7 +172,7 @@ export function useDocuments() {
         }),
       )
     },
-    [askTopicsOnce, failImport, notify],
+    [askTopicsOnce, failImport, notify, organize],
   )
 
   /** 파일을 저장하는 일을 차례로 합니다. 넣는 중에 더 넣으면 뒤에 이어서 합니다. */
@@ -163,6 +192,7 @@ export function useDocuments() {
           }
           if (result.interrupted > 0) notify(summarizeInterrupted(result.interrupted))
           queueAi(result.aiIds, progress)
+          if (result.ruleIds.length > 0) await organize(result.ruleIds)
           await askTopicsOnce(result.ruleIds)
         } catch (error) {
           failImport(progress, error)
@@ -179,7 +209,7 @@ export function useDocuments() {
       }
       importQueue.current = importQueue.current.then(run)
     },
-    [askTopicsOnce, failImport, notify, queueAi, startProgress],
+    [askTopicsOnce, failImport, notify, organize, queueAi, startProgress],
   )
   const queueSavesRef = useRef(queueSaves)
   useEffect(() => {
@@ -209,11 +239,12 @@ export function useDocuments() {
       const { ruleIds: done, aiIds, interrupted } = await resumeAnalysis(store, progress)
       if (interrupted > 0) notify(summarizeInterrupted(interrupted))
       queueAi(aiIds, progress)
+      if (done.length > 0) await organize(done)
       await askTopicsOnce(done)
     } catch (error) {
       failImport(progress, error)
     }
-  }, [askTopicsOnce, failImport, notify, queueAi, startProgress])
+  }, [askTopicsOnce, failImport, notify, organize, queueAi, startProgress])
 
   const load = useCallback(
     async (next: DocumentStore, onError: LibraryStatus) => {
@@ -221,6 +252,7 @@ export function useDocuments() {
       setStatus('loading')
       void fetchAvailability().then(setAvailability)
       try {
+        if (isUnsorted(await store.list(), await store.packs())) await store.organize([]).catch(() => {})
         await refresh()
         setStatus('ready')
       } catch {
@@ -232,7 +264,7 @@ export function useDocuments() {
     [refresh, resume],
   )
 
-  const openSamples = useCallback(() => load(createMemoryStore(loadSamples), 'samples_error'), [load])
+  const openSamples = useCallback(() => load(createMemoryStore(loadSamples, drawSamplePreview), 'samples_error'), [load])
 
   /** 로그인했으면 보관함을, 아니면 시작 화면을 엽니다. */
   const openLibrary = useCallback(async () => {
@@ -241,8 +273,12 @@ export function useDocuments() {
       if (!response.ok) throw new Error()
       const me = (await response.json()) as { email: string | null }
       setEmail(me.email)
-      if (me.email) await load(createRemoteStore(), 'library_error')
-      else setStatus('signed_out')
+      if (me.email) await load(createRemoteStore(me.email), 'library_error')
+      else {
+        // 로그인이 끝난 PC에 첫 쪽 그림을 남기지 않습니다.
+        void clearPreviews()
+        setStatus('signed_out')
+      }
     } catch {
       setStatus('library_error')
     }
@@ -267,8 +303,10 @@ export function useDocuments() {
 
   const logout = useCallback(async () => {
     const response = await fetch('/api/auth/logout', { method: 'POST' }).catch(() => null)
-    if (response?.ok) window.location.assign('/')
-    else notify({ tone: 'warn', message: '로그아웃하지 못했습니다. 다시 눌러 주세요', details: [] })
+    if (response?.ok) {
+      await clearPreviews()
+      window.location.assign('/')
+    } else notify({ tone: 'warn', message: '로그아웃하지 못했습니다. 다시 눌러 주세요', details: [] })
   }, [notify])
 
   /** 태그를 고치고 목록을 새로 그립니다. 저장하지 못하면 알립니다. */
@@ -307,34 +345,65 @@ export function useDocuments() {
         await store.addTopics(names)
         tagged = await applyTopics(store, names, ruleIds.current.slice(topicRequest.from))
       })
+      if (tagged) await organize(ruleIds.current.slice(topicRequest.from))
       if (tagged === 0) {
         notify({
           tone: 'warn',
           message: '고른 주제가 문서에 3번 이상 나오지 않아 태그를 붙이지 못했습니다',
-          details: ['오른쪽 패널에서 직접 붙일 수 있습니다'],
+          details: ['문서를 열어 직접 붙일 수 있습니다'],
         })
       }
     },
-    [change, notify, topicRequest],
+    [change, notify, organize, topicRequest],
   )
 
   const removeTag = useCallback(
-    (docId: string, name: string) => change(() => store.removeTag(docId, name)),
-    [change],
+    async (docId: string, name: string) => {
+      await change(() => store.removeTag(docId, name))
+      await organize([docId])
+    },
+    [change, organize],
   )
 
   const addTags = useCallback(
-    (docId: string, raw: string) => {
+    async (docId: string, raw: string) => {
       const tags: Tag[] = parseTagInput(raw).map((name) => ({ name, source: 'manual' }))
-      return change(() => store.addTags(docId, tags))
+      await change(() => store.addTags(docId, tags))
+      await organize([docId])
     },
+    [change, organize],
+  )
+
+  /** 이름을 비우면 든 카드팩의 이름으로 돌아갑니다. */
+  const renamePack = useCallback(
+    (packId: string, name: string) => change(() => store.updatePack(packId, { name: name.trim() || null })),
     [change],
   )
+  const recolorPack = useCallback(
+    (packId: string) =>
+      change(async () => store.updatePack(packId, { color: nextColor(await store.packs(), packId) })),
+    [change],
+  )
+  const pickHome = useCallback(
+    (docId: string, name: string) => change(() => store.pickHome(docId, name)),
+    [change],
+  )
+  const pickTier = useCallback(
+    (docId: string, tier: Tier | null) => change(() => store.pickTier(docId, tier)),
+    [change],
+  )
+  const loadPreview = useCallback((docId: string) => store.loadPreview(docId), [])
 
   const links = useMemo(() => buildLinks(docs), [docs])
 
   return {
     docs,
+    packs,
+    renamePack,
+    recolorPack,
+    pickHome,
+    pickTier,
+    loadPreview,
     links,
     status,
     analysis,

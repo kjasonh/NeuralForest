@@ -12,7 +12,7 @@ vi.mock('@/lib/drive/client', async (original) => ({
 
 /** 서버를 흉내 냅니다. fail에 맞는 요청은 실패합니다. */
 let calls: { method: string; path: string; body: Record<string, unknown> }[]
-let library: { docs: object[]; topics: object }
+let library: { docs: object[]; packs: object[]; topics: object }
 let fail: (method: string, path: string) => number | undefined
 
 const quiet = { onChange: async () => {}, onFileDone: () => {} }
@@ -21,7 +21,7 @@ const law = '형법 형법 형법'
 
 beforeEach(() => {
   calls = []
-  library = { docs: [], topics: { names: ['형법'], asked: true } }
+  library = { docs: [], packs: [], topics: { names: ['형법'], asked: true } }
   fail = () => undefined
   vi.mocked(uploadOriginal).mockReset().mockResolvedValue('drive-file-1')
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -46,7 +46,11 @@ describe('저장', () => {
     const result = await importFiles(store, screenFiles([md('a.md', law)]), 'rule', quiet)
     expect(result).toMatchObject({ added: 1, unsaved: [], interrupted: 0 })
     expect(calls.map((c) => c.path.split('/').at(-1))).toEqual(['library', 'documents', 'original', 'pages', 'analysis'])
-    expect(sent('PUT', 'analysis')[0].body).toEqual({ status: 'done', tags: [{ name: '형법', source: 'rule' }] })
+    expect(sent('PUT', 'analysis')[0].body).toEqual({
+      status: 'done',
+      tags: [{ name: '형법', source: 'rule' }],
+      summary: law,
+    })
     expect((await store.list())[0]).toMatchObject({ unsaved: false, driveFileId: 'drive-file-1', mode: 'rule' })
   })
 

@@ -1,6 +1,7 @@
 import 'server-only'
 import type { NextRequest } from 'next/server'
 import { MAX_TAG_LENGTH } from '@/lib/ai/contract'
+import { MAX_SUMMARY } from '@/lib/documents/summary'
 import type { Tag } from '@/lib/documents/types'
 import { readJson } from './body'
 import { currentUser, type CurrentUser } from './current-user'
@@ -50,6 +51,13 @@ export function forUser(
 
 export const isTagName = (value: unknown): value is string =>
   typeof value === 'string' && value.trim() !== '' && [...value].length <= MAX_TAG_LENGTH && !/[,\p{Cc}]/u.test(value)
+
+/** 한 줄 설명. 없으면 빈 글자이고, 모양이 틀리면 null입니다. */
+export function parseSummary(value: unknown = ''): string | null {
+  if (typeof value !== 'string') return null
+  const text = value.toWellFormed().replace(/\p{Cc}/gu, ' ').trim()
+  return [...text].length <= MAX_SUMMARY ? text : null
+}
 
 export function parseTags(value: unknown): Tag[] | null {
   if (!Array.isArray(value) || value.length > 50) return null

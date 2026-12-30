@@ -1,8 +1,9 @@
 import type { Attempt, StopReason } from '@/lib/ai/queue'
 import { buildRequest } from '@/lib/ai/queue'
 import type { TagRequest } from '@/lib/ai/contract'
-import { getTagCounts, isScanned } from '@/lib/documents/rules'
+import { excerptOf, getTagCounts, isScanned } from '@/lib/documents/rules'
 import { SaveError, type DocumentStore, type SaveFailure, type SaveInput } from '@/lib/documents/store'
+import { firstSentence } from '@/lib/documents/summary'
 import type { Doc, ImportMode } from '@/lib/documents/types'
 import { titleOf, typeOf, type ScreenedFiles } from './files'
 import { openFile, sha256, UnreadableFileError } from './read'
@@ -80,13 +81,25 @@ export async function importFiles(
         status: 'analyzing',
         tags: same?.tags ?? [],
         pages: opened.type === 'md' ? await opened.readPages() : [],
+        pageCount: opened.pageCount,
+        excerpt: '',
+        summary: '',
+        home: same?.home ?? null,
+        tierPick: same?.tierPick ?? null,
+        hasPreview: false,
       }
+      doc.excerpt = excerptOf(doc.type, doc.pages)
       // 글자를 다 뽑기 전에 목록에 보여, 바로 열어 읽을 수 있게 합니다. (IN-06)
       await store.add([doc])
       await progress.onChange()
 
+      const preview = await opened.readPreview()
+      if (preview) {
+        await store.showPreview(doc.id, preview)
+        await progress.onChange()
+      }
       const pages = opened.type === 'md' ? doc.pages : await opened.readPages()
-      await saveAndTag(store, { docId: doc.id, title: doc.title, file, pages, mode }, result, progress)
+      await saveAndTag(store, { docId: doc.id, title: doc.title, file, pages, mode, preview }, result, progress)
     } catch (error) {
       if (!(error instanceof UnreadableFileError)) throw error
       result.unreadable.push({ name: file.name, reason: error.reason })
@@ -120,7 +133,7 @@ async function saveAndTag(store: DocumentStore, job: SaveJob, result: Saved, { o
   const doc = (await store.list()).find((d) => d.id === docId)!
   const { pages, mode } = job
   if (mode === 'ai' && !isScanned(doc.type, pages) && pages.some((page) => page.trim())) {
-    await store.saveAnalysis(docId, { pages, status: 'analyzing' }, [])
+    await store.saveAnalysis(docId, { pages, status: 'analyzing', summary: '' }, [])
     result.aiIds.push(docId)
     await onChange()
     return
@@ -137,7 +150,7 @@ async function saveAndTag(store: DocumentStore, job: SaveJob, result: Saved, { o
 /** 스캔 문서는 태그 없이, 나머지는 간이 태그로 끝냅니다. 간이 태그 규칙을 썼으면 true입니다. */
 async function finishWithoutAi(store: DocumentStore, doc: Doc): Promise<boolean> {
   if (isScanned(doc.type, doc.pages)) {
-    await store.saveAnalysis(doc.id, { pages: doc.pages, status: 'no_text' }, [])
+    await store.saveAnalysis(doc.id, { pages: doc.pages, status: 'no_text', summary: firstSentence([], 'no_text') }, [])
     return false
   }
   await finishWithRules(store, doc)
@@ -175,7 +188,7 @@ async function finishWithRules(store: DocumentStore, { id, title, pages }: Pick<
   const names = matchRuleTags(title, pages, await knownTags(store))
   await store.saveAnalysis(
     id,
-    { pages, status: 'done' },
+    { pages, status: 'done', summary: firstSentence(pages) },
     names.map((name) => ({ name, source: 'rule' })),
   )
 }
@@ -207,7 +220,7 @@ export async function analyzeWithAi(
         if ('tags' in attempt) {
           await store.saveAnalysis(
             id,
-            { pages: doc.pages, status: 'done' },
+            { pages: doc.pages, status: 'done', summary: attempt.summary ?? firstSentence(doc.pages) },
             attempt.tags.map((name) => ({ name, source: 'ai' })),
           )
         } else {

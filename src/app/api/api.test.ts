@@ -102,7 +102,7 @@ describe('GET /api/tags', () => {
 describe('POST /api/tags', () => {
   it('키는 헤더로만, 내용은 글자와 태그만 보낸다', async () => {
     const response = await POST(request('POST', { ...good, title: '비밀 제목' }))
-    expect(await response.json()).toEqual({ tags: ['통계'] })
+    expect(await response.json()).toEqual({ tags: ['통계'], summary: null })
     const [url, init] = gemini.mock.calls[0]
     expect(String(url)).not.toContain('fake-gemini-key')
     expect(String(init!.body)).not.toContain('비밀 제목')
@@ -132,8 +132,14 @@ describe('AI 답 확인 (AI-05)', () => {
   const parse = (value: unknown, known: string[] = []) => parseAnswer(answer(JSON.stringify(value)), known)
 
   it('맞는 답은 다듬고, 이미 쓰는 태그의 표기를 따른다', () => {
-    expect(parse({ tags: [' #통계 ', 'ai', '통계'] }, ['AI'])).toEqual(['통계', 'AI'])
-    expect(parse({ tags: [] })).toEqual([])
+    expect(parse({ tags: [' #통계 ', 'ai', '통계'] }, ['AI'])).toMatchObject({ tags: ['통계', 'AI'] })
+    expect(parse({ tags: [] })).toMatchObject({ tags: [] })
+  })
+
+  it('한 줄 설명은 다듬고, 비었거나 40자를 넘으면 설명만 버린다', () => {
+    const summary = (value: unknown) => parse({ tags: ['가'], summary: value })
+    expect(summary(' 기울기와\n결정계수 ')).toEqual({ tags: ['가'], summary: '기울기와 결정계수' })
+    for (const bad of ['', '가'.repeat(41), 3, undefined]) expect(summary(bad)).toEqual({ tags: ['가'], summary: null })
   })
 
   it.each([

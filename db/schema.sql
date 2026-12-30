@@ -1,4 +1,4 @@
--- NeuralForest의 표 다섯 개 (PRD 10-3). 여러 번 실행해도 됩니다.
+-- NeuralForest의 표 일곱 개 (PRD 10-3). 여러 번 실행해도 됩니다.
 
 create table if not exists users (
   id           uuid primary key default gen_random_uuid(),
@@ -53,3 +53,30 @@ create table if not exists document_tags (
   primary key (document_id, tag_id)
 );
 create index if not exists document_tags_by_tag on document_tags (tag_id);
+
+-- 큰 팩: 함께 쓰이는 태그끼리 묶은 것. 이름이 비어 있으면 든 카드팩의 이름을 잇습니다.
+create table if not exists big_packs (
+  id      uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  name    text check (char_length(name) between 1 and 60),
+  color   smallint not null check (color between 0 and 11),
+  -- 이름이나 색을 직접 바꾼 묶음은 다시 묶을 때 지킵니다.
+  locked  boolean not null default false
+);
+create index if not exists big_packs_by_user on big_packs (user_id);
+
+-- PDF 첫 쪽 그림(WebP). 목록을 읽을 때 함께 읽지 않습니다.
+create table if not exists document_previews (
+  document_id uuid primary key references documents(id) on delete cascade,
+  image       bytea not null,
+  width       integer not null check (width > 0),
+  height      integer not null check (height > 0)
+);
+
+-- 이미 만든 표에 더한 칸입니다.
+alter table tags add column if not exists big_pack_id uuid references big_packs(id) on delete set null;
+alter table documents add column if not exists summary text not null default '';
+alter table documents add column if not exists home_tag_id bigint references tags(id) on delete set null;
+alter table documents add column if not exists home_why text check (home_why in ('one', 'said', 'near', 'manual'));
+-- 직접 고른 카드 등급. 비어 있으면 자동입니다.
+alter table documents add column if not exists tier_override smallint check (tier_override between 0 and 4);
