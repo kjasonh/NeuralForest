@@ -27,7 +27,7 @@ export function startLogin(clientId: string, origin: string) {
     client_id: clientId,
     redirect_uri: redirectUri(origin),
     response_type: 'code',
-    scope: `openid email ${DRIVE_SCOPE}`,
+    scope: `openid email profile ${DRIVE_SCOPE}`,
     state: attempt.state,
     nonce: attempt.nonce,
     code_challenge: createHash('sha256').update(attempt.verifier).digest('base64url'),
@@ -59,8 +59,15 @@ async function postToken(params: Record<string, string>): Promise<TokenResponse>
 }
 
 export type LoginResult =
-  | { googleId: string; email: string; refreshToken: string }
+  | { googleId: string; email: string; picture?: string; refreshToken: string }
   | { error: 'drive_denied' | 'failed' }
+
+/** 구글이 준 프로필 사진 주소만 받습니다. */
+function pictureUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 500 || !URL.canParse(value)) return undefined
+  const { protocol, hostname } = new URL(value)
+  return protocol === 'https:' && hostname.endsWith('.googleusercontent.com') ? value : undefined
+}
 
 export async function finishLogin(
   client: { id: string; secret: string },
@@ -87,10 +94,20 @@ export async function finishLogin(
     if (payload.nonce !== attempt.nonce || !payload.sub || typeof payload.email !== 'string') return { error: 'failed' }
     // 동의 화면에서 드라이브만 끌 수 있습니다. 원본을 저장할 수 없으므로 다시 묻습니다.
     if (!token.scope?.split(' ').includes(DRIVE_SCOPE) || !token.refresh_token) return { error: 'drive_denied' }
-    return { googleId: payload.sub, email: payload.email, refreshToken: token.refresh_token }
+    return { googleId: payload.sub, email: payload.email, picture: pictureUrl(payload.picture), refreshToken: token.refresh_token }
   } catch {
     return { error: 'failed' }
   }
+}
+
+/** 앱에 준 권한을 구글에서 거둡니다. 실패해도 구글 계정 설정에서 거둘 수 있어 멈추지 않습니다. */
+export async function revokeDrive(refreshToken: string): Promise<void> {
+  await fetch('https://oauth2.googleapis.com/revoke', {
+    method: 'POST',
+    body: new URLSearchParams({ token: refreshToken }),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(5_000),
+  }).catch(() => {})
 }
 
 /** 브라우저가 드라이브와 직접 주고받을 때 쓰는 약 1시간짜리 토큰입니다. 연결이 끊겼으면 disconnected입니다. */

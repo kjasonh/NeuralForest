@@ -65,6 +65,13 @@ export function createPreviewCache(owner: string) {
         return null
       }
     },
+    async remove(docId: string) {
+      try {
+        await (await cache()).delete(addressOf(docId))
+      } catch {
+        // 보관한 적이 없으면 지울 것도 없습니다.
+      }
+    },
     async write(docId: string, image: Blob) {
       try {
         await (await cache()).put(addressOf(docId), new Response(image, { headers: { 'content-type': 'image/webp' } }))

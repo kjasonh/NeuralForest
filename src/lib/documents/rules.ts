@@ -1,5 +1,5 @@
 import { MAX_TAG_LENGTH } from '@/lib/ai/contract'
-import type { Doc, DocLink, DocType, RelatedDoc, Snippet, Tag, TagCount } from './types'
+import type { BodyHit, Doc, DocLink, DocType, RelatedDoc, Snippet, Tag, TagCount } from './types'
 
 /*
  * 화면과 저장 방식을 모르는 계산 규칙입니다. 규칙을 바꾸면 rules.test.ts도 함께 고칩니다.
@@ -7,6 +7,8 @@ import type { Doc, DocLink, DocType, RelatedDoc, Snippet, Tag, TagCount } from '
 
 const COLLAPSED_TAGS = 10
 const SCAN_CHARS_PER_PAGE = 20
+/** 검색어의 최대 길이 */
+export const MAX_QUERY = 100
 
 export const plainText = (markdown: string) =>
   markdown
@@ -16,13 +18,18 @@ export const plainText = (markdown: string) =>
     .trim()
 
 // 긴 책은 글자를 다듬는 데 시간이 걸리므로, 검색어를 넣을 때마다 다시 하지 않게 기억합니다.
-const searchTexts = new WeakMap<string[], { text: string; lower: string }>()
+const searchTexts = new WeakMap<string[], { text: string; lower: string; starts: number[] }>()
 
 function searchText(doc: Doc) {
   let cached = searchTexts.get(doc.pages)
   if (!cached) {
-    const text = plainText(doc.pages.join('\n'))
-    cached = { text, lower: text.toLowerCase() }
+    let text = ''
+    const starts = doc.pages.map((page) => {
+      const start = text.length
+      text += `${plainText(page)} `
+      return start
+    })
+    cached = { text, lower: text.toLowerCase(), starts }
     searchTexts.set(doc.pages, cached)
   }
   return cached
@@ -116,25 +123,43 @@ export function listTags(counts: TagCount[], selected: string[], expanded: boole
   }
 }
 
-export function filterDocs(docs: Doc[], query: string, selectedTags: string[]): Doc[] {
-  const q = query.trim().toLowerCase()
+/** hits는 서버의 본문에서 찾은 문서입니다. 글자를 불러온 문서는 여기서 바로 찾습니다. */
+export function filterDocs(
+  docs: Doc[],
+  query: string,
+  selectedTags: string[],
+  hits: ReadonlyMap<string, unknown> = new Map(),
+): Doc[] {
+  const q = query.trim().replace(/\s+/g, ' ').toLowerCase()
   return docs.filter((doc) => {
     if (!selectedTags.every((name) => doc.tags.some((t) => t.name === name))) return false
     if (!q) return true
     return (
       doc.title.toLowerCase().includes(q) ||
       doc.tags.some((t) => t.name.toLowerCase().includes(q)) ||
+      hits.has(doc.id) ||
       searchText(doc).lower.includes(q)
     )
   })
 }
 
-export function findSnippet(doc: Doc, query: string): Snippet | null {
-  const q = query.trim().toLowerCase()
+/** 찾은 글자와 앞뒤의 짧은 글입니다. */
+export function snippetOf(text: string, query: string): Snippet | null {
+  const q = query.trim().replace(/\s+/g, ' ')
+  const index = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1
+  return index < 0 ? null : cut(text, index, q)
+}
+
+export function findSnippet(doc: Doc, query: string): BodyHit | null {
+  const q = query.trim().replace(/\s+/g, ' ').toLowerCase()
   if (!q) return null
-  const { text, lower } = searchText(doc)
+  const { text, lower, starts } = searchText(doc)
   const index = lower.indexOf(q)
   if (index < 0) return null
+  return { ...cut(text, index, q), page: starts.findLastIndex((start) => start <= index) + 1 }
+}
+
+function cut(text: string, index: number, q: string): Snippet {
   const start = Math.max(0, index - 14)
   const end = Math.min(text.length, index + q.length + 28)
   return {

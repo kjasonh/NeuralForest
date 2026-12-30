@@ -17,7 +17,8 @@ const COOKIES = {
 } as const
 
 interface Contents {
-  session: { userId: string }
+  /** 프로필 사진 주소는 DB에 두지 않고 여기에만 둡니다. */
+  session: { userId: string; picture?: string }
   drive: { refreshToken: string; userId: string }
   login: { state: string; nonce: string; verifier: string }
 }

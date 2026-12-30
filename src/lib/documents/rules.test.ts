@@ -94,6 +94,19 @@ describe('찾기', () => {
     expect(findSnippet(doc, '없는단어')).toBeNull()
   })
 
+  it('몇 쪽에서 찾았는지 알려 주고, 쪽 끝의 줄바꿈은 빈칸으로 본다 (FD-08)', () => {
+    const doc: Doc = { ...docs[0], pages: ['첫 쪽', '', '셋째 쪽의\n낱말'] }
+    expect(findSnippet(doc, '첫')?.page).toBe(1)
+    expect(findSnippet(doc, '쪽의  낱말')).toMatchObject({ page: 3, match: '쪽의 낱말' })
+  })
+
+  it('글자를 불러오지 않은 문서는 서버에서 찾은 결과로 거른다', () => {
+    const doc: Doc = { ...docs[0], pages: [] }
+    expect(filterDocs([doc], '본문에만 있는 말', [])).toEqual([])
+    expect(filterDocs([doc], '본문에만 있는 말', [], new Map([[doc.id, 1]]))).toEqual([doc])
+    expect(filterDocs([doc], '본문에만 있는 말', ['없는 태그'], new Map([[doc.id, 1]]))).toEqual([])
+  })
+
   it('태그는 문서 수가 많은 순서다 (FD-07)', () => {
     expect(getTagCounts(docs)[0]).toEqual({ name: '통계', count: 4 })
   })

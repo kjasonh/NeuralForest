@@ -50,7 +50,7 @@ export interface TopicRequest {
   words: string[]
 }
 
-// 로그인하면 DB와 드라이브 저장소로 바뀝니다. 샘플은 페이즈 6D에서 뺍니다.
+// 로그인하면 DB와 드라이브 저장소로 바뀝니다. 체험할 때는 샘플을 메모리에만 둡니다.
 let store: DocumentStore = createMemoryStore(loadSamples, drawSamplePreview)
 const tag = createTagger(sendTagRequest)
 let lastToastId = 0
@@ -71,6 +71,7 @@ export function useDocuments() {
   const [status, setStatus] = useState<LibraryStatus>('checking')
   /** 로그인한 사람의 이메일. 샘플을 열었으면 null입니다. */
   const [email, setEmail] = useState<string | null>(null)
+  const [picture, setPicture] = useState<string | null>(null)
   const [analysis, setAnalysis] = useState<AnalysisState | null>(null)
   const [toasts, setToasts] = useState<ToastData[]>([])
   const [topicRequest, setTopicRequest] = useState<TopicRequest | null>(null)
@@ -271,8 +272,9 @@ export function useDocuments() {
     try {
       const response = await fetch('/api/me')
       if (!response.ok) throw new Error()
-      const me = (await response.json()) as { email: string | null }
+      const me = (await response.json()) as { email: string | null; picture: string | null }
       setEmail(me.email)
+      setPicture(me.picture)
       if (me.email) await load(createRemoteStore(me.email), 'library_error')
       else {
         // 로그인이 끝난 PC에 첫 쪽 그림을 남기지 않습니다.
@@ -334,6 +336,44 @@ export function useDocuments() {
     [refresh],
   )
   const openOriginal = useCallback((doc: Pick<Doc, 'id' | 'file' | 'driveFileId'>) => store.openOriginal(doc), [])
+
+  const searchBody = useCallback((query: string, signal: AbortSignal) => store.search(query, signal), [])
+
+  /** 지우지 못했으면 false입니다. */
+  const removeDocument = useCallback(
+    async (docId: string) => {
+      const title = docs.find((d) => d.id === docId)?.title ?? ''
+      let originalTrashed: boolean
+      try {
+        originalTrashed = (await store.remove(docId)).originalTrashed
+      } catch {
+        return false
+      }
+      notify(
+        originalTrashed
+          ? { tone: 'done', message: '문서를 지웠습니다', details: [title] }
+          : {
+              tone: 'warn',
+              message: '문서를 지웠지만, 원본은 구글 드라이브에 남아 있습니다',
+              details: [`${title}: 드라이브에서 직접 지워 주세요`],
+            },
+      )
+      await refresh()
+      await organize([])
+      return true
+    },
+    [docs, notify, organize, refresh],
+  )
+
+  /** 서버의 모든 기록을 지우고 시작 화면으로 갑니다. 실패하면 false입니다. */
+  const deleteAccount = useCallback(async () => {
+    const response = await fetch('/api/me', { method: 'DELETE' }).catch(() => null)
+    if (!response?.ok) return false
+    saving.current = false
+    await clearPreviews()
+    window.location.assign('/?login=deleted')
+    return true
+  }, [])
 
   const chooseTopics = useCallback(
     async (names: string[]) => {
@@ -411,11 +451,15 @@ export function useDocuments() {
     topicRequest,
     availability,
     email,
+    picture,
     openSamples,
     openLibrary,
     logout,
     loadPages,
     openOriginal,
+    searchBody,
+    removeDocument,
+    deleteAccount,
     importDocuments,
     chooseTopics,
     removeTag,

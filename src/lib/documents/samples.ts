@@ -4,7 +4,7 @@ import { firstSentence } from './summary'
 import type { Doc, DocType } from './types'
 
 /*
- * 개발용 샘플 13개입니다. (PRD 10-6) 페이즈 6에서 앱에서 뺍니다.
+ * 로그인 없이 체험할 때 보여 주는 문서 13개입니다. (PRD 10-6)
  * sample-data.json은 scripts/make-samples.mjs가 만들므로 직접 고치지 않습니다.
  */
 

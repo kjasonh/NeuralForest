@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
     if ('error' in result) return leave(`/?login=${result.error}`)
     const userId = await signIn(database(), result.googleId, result.email)
     const response = leave('/')
-    await writeCookie(response, 'session', { userId })
+    await writeCookie(response, 'session', { userId, picture: result.picture })
     await writeCookie(response, 'drive', { refreshToken: result.refreshToken, userId })
     return response
   } catch {

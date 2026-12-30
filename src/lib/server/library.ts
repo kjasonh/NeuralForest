@@ -1,8 +1,9 @@
 import 'server-only'
-import type { DocStatus, DocType, ImportMode, Tag } from '@/lib/documents/types'
+import type { BodyHit, DocStatus, DocType, ImportMode, Tag } from '@/lib/documents/types'
 import { organize, type OrganizeDoc } from '@/lib/packs/organize'
 import { HOME_TEXT } from '@/lib/packs/rules'
 import type { BigPack, Home, Tier } from '@/lib/packs/types'
+import { plainText, snippetOf } from '@/lib/documents/rules'
 import type { Query } from './db'
 
 /*
@@ -19,6 +20,8 @@ export const LIMITS = {
   /** 첫 쪽 그림 하나의 크기. 브라우저는 150KB까지로 줄여 보냅니다. */
   previewBytes: 160 * 1024,
   aiCallsPerDay: 100,
+  /** 본문 검색은 저장한 글자를 모두 읽으므로 세어 둡니다. */
+  searchesPerDay: 2_000,
 }
 
 export interface StoredDoc {
@@ -365,7 +368,47 @@ export function createLibrary(query: Query, userId: string) {
         'delete from documents where id = $2 and user_id = $1 returning drive_file_id as "driveFileId"',
         [userId, docId],
       )
-      return row ?? null
+      if (!row) return null
+      // 다른 문서에 쓰인 적이 없는 태그의 이름도 남기지 않습니다. 처음에 고른 주제는 둡니다.
+      await query(
+        `delete from tags t where t.user_id = $1 and not t.is_topic
+         and not exists (select 1 from document_tags dt where dt.tag_id = t.id)`,
+        [userId],
+      )
+      return row
+    },
+
+    /**
+     * 본문에서 찾아 문서마다 처음 나온 쪽과 앞뒤 글을 돌려줍니다. 대소문자는 구분하지 않습니다. (FD-08)
+     * PDF에서 뽑은 글은 낱말 사이에서 줄이 바뀔 수 있어, 검색어의 빈칸은 줄바꿈과도 맞춥니다.
+     */
+    async search(text: string): Promise<(BodyHit & { id: string })[]> {
+      const words = text.trim().split(/\s+/).filter(Boolean)
+      if (words.length === 0) return []
+      // 글자와 숫자가 아닌 것은 모두 보통 글자로 다룹니다. 정규식을 넣어도 통하지 않습니다.
+      const pattern = words.map((word) => word.replace(/[^\p{L}\p{N}]/gu, '\\$&')).join('\\s+')
+      const rows = await query<{ id: string; page: number; text: string }>(
+        `select distinct on (p.document_id) p.document_id as id, p.page_no as page,
+                substr(p.text, greatest(1, m.at - 60), 400) as text
+         from documents d join document_pages p on p.document_id = d.id
+         cross join lateral (select regexp_instr(p.text, $2, 1, 1, 0, 'i') as at) m
+         where d.user_id = $1 and m.at > 0 order by p.document_id, p.page_no`,
+        [userId, pattern],
+      )
+      return rows.flatMap(({ id, page, text: near }) => {
+        const snippet = snippetOf(plainText(near), words.join(' '))
+        return [{ id, page, ...(snippet ?? { before: '', match: words.join(' '), after: '' }) }]
+      })
+    },
+
+    /** 오늘의 본문 검색을 하나 씁니다. 한도를 넘으면 false입니다. */
+    async takeSearch(limit = LIMITS.searchesPerDay): Promise<boolean> {
+      const rows = await query(
+        `update users u set search_day = current_date, search_calls = case when u.search_day = current_date then u.search_calls + 1 else 1 end
+         where u.id = $1 and (u.search_day is distinct from current_date or u.search_calls < $2) returning u.id`,
+        [userId, limit],
+      )
+      return rows.length > 0
     },
 
     /** 이 사람의 모든 기록을 지웁니다. (ST-06) */

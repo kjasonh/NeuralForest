@@ -66,3 +66,9 @@ export interface Snippet {
   match: string
   after: string
 }
+
+/** 본문에서 처음 찾은 곳 */
+export interface BodyHit extends Snippet {
+  /** 1부터 세는 쪽 번호 */
+  page: number
+}

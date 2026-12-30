@@ -1,9 +1,9 @@
-import { downloadOriginal, DriveError, uploadOriginal } from '@/lib/drive/client'
+import { downloadOriginal, DriveError, trashOriginal, uploadOriginal } from '@/lib/drive/client'
 import { mergeTags, sortByAddedAt } from './rules'
 import type { BigPack, Home } from '@/lib/packs/types'
 import { createPreviewCache, toBase64 } from './preview'
 import { createPreviewUrls, SaveError, type DocumentStore, type SaveInput, type Topics } from './store'
-import type { Doc, Tag } from './types'
+import type { BodyHit, Doc, Tag } from './types'
 
 /*
  * 로그인한 사람의 보관함입니다. 글자, 태그, 한 줄 설명, 첫 쪽 그림은 우리 서버에, 원본은 드라이브에 저장합니다. (ST-02, ST-03)
@@ -21,9 +21,10 @@ class ApiError extends Error {
   }
 }
 
-async function api<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: object): Promise<T> {
+async function api<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: object, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`/api/${path}`, {
     method,
+    signal,
     ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
   })
   if (response.status === 401) throw new LoginRequiredError()
@@ -174,6 +175,39 @@ export function createRemoteStore(owner = ''): DocumentStore {
       const { pages } = await api<{ pages: string[] }>('GET', `documents/${docId}/pages`)
       update(docId, (d) => ({ ...d, pages }))
       return pages
+    },
+
+    async search(query, signal) {
+      try {
+        const { hits } = await api<{ hits: (BodyHit & { id: string })[] }>('POST', 'search', { query }, signal)
+        return new Map(hits.map(({ id, ...hit }) => [id, hit]))
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'daily_limit') return 'limit'
+        throw error
+      }
+    },
+
+    async remove(docId) {
+      let driveFileId = docs.find((d) => d.id === docId)?.driveFileId ?? null
+      if (!local.has(docId)) {
+        try {
+          driveFileId = (await api<{ driveFileId: string | null }>('DELETE', `documents/${docId}`)).driveFileId
+        } catch (error) {
+          // 다른 창에서 먼저 지웠습니다.
+          if (!(error instanceof ApiError && error.status === 404)) throw error
+        }
+      }
+      docs = docs.filter((d) => d.id !== docId)
+      local.delete(docId)
+      previews.remove(docId)
+      void cache.remove(docId)
+      void opened.get(docId)?.then(URL.revokeObjectURL, () => {})
+      opened.delete(docId)
+      if (!driveFileId) return { originalTrashed: true }
+      return trashOriginal(driveFileId).then(
+        () => ({ originalTrashed: true }),
+        () => ({ originalTrashed: false }),
+      )
     },
 
     async openOriginal(doc) {
