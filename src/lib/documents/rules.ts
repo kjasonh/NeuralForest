@@ -1,10 +1,10 @@
+import { MAX_TAG_LENGTH } from '@/lib/ai/contract'
 import type { Doc, DocLink, DocType, RelatedDoc, Snippet, Tag, TagCount } from './types'
 
 /*
  * 화면과 저장 방식을 모르는 계산 규칙입니다. 규칙을 바꾸면 rules.test.ts도 함께 고칩니다.
  */
 
-const MAX_TAG_LENGTH = 20
 const COLLAPSED_TAGS = 10
 const SCAN_CHARS_PER_PAGE = 20
 

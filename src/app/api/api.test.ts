@@ -1,0 +1,160 @@
+import { NextRequest } from 'next/server'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { hasAccess, issueAccessToken } from '@/lib/server/access'
+import { parseAnswer, reasonOf } from '@/lib/server/gemini'
+import { GET, POST } from './tags/route'
+
+const KEY = 'test-access-key-0123456789-0123456789'
+const gemini = vi.fn<typeof fetch>()
+const answer = (text: string, finishReason = 'STOP') => ({ candidates: [{ finishReason, content: { parts: [{ text }] } }] })
+
+beforeEach(() => {
+  vi.stubEnv('AI_ACCESS_KEY', KEY)
+  vi.stubEnv('GEMINI_API_KEY', 'fake-gemini-key')
+  vi.stubEnv('AI_SIMULATE', '')
+  vi.stubEnv('VERCEL', '')
+  vi.stubGlobal('fetch', gemini)
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  gemini.mockReset().mockImplementation(async () => Response.json(answer('{"tags":["통계"]}')))
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+const good = { text: '본문', tags: ['통계'] }
+function request(method: 'GET' | 'POST', body?: unknown, headers: Record<string, string> = {}, token = issueAccessToken(KEY)) {
+  return new NextRequest('http://localhost/api/tags', {
+    method,
+    headers: { ...(token && { cookie: `nf_access=${token}` }), ...headers },
+    body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+  })
+}
+
+describe('막기 (개발 계획 3-1)', () => {
+  const refused = async (req: NextRequest, status: number) => {
+    expect((await POST(req)).status).toBe(status)
+    expect(gemini).not.toHaveBeenCalled()
+  }
+
+  it('접근 키가 없거나 틀리면 제미나이를 부르지 않는다', async () => {
+    await refused(request('POST', good, {}, null), 401)
+    await refused(request('POST', good, {}, 'x'.repeat(64)), 401)
+    // 키 자체를 쿠키에 넣어도 통하지 않습니다.
+    await refused(request('POST', good, {}, KEY), 401)
+  })
+
+  it.each(['AI_ACCESS_KEY', 'GEMINI_API_KEY'])('%s 설정이 없으면 거절한다', async (name) => {
+    const req = request('POST', good)
+    vi.stubEnv(name, '')
+    await refused(req, 401)
+  })
+
+  it('짧은 접근 키는 없는 것으로 본다', () => {
+    vi.stubEnv('AI_ACCESS_KEY', 'short')
+    expect(issueAccessToken('short')).toBeNull()
+    expect(hasAccess('')).toBe(false)
+  })
+
+  it('접근 키를 바꾸면 예전 쿠키는 통하지 않는다', () => {
+    const token = issueAccessToken(KEY)!
+    expect(hasAccess(token)).toBe(true)
+    vi.stubEnv('AI_ACCESS_KEY', `${KEY}-new`)
+    expect(hasAccess(token)).toBe(false)
+  })
+
+  it.each([
+    ['1만 자가 넘는 글자', { text: '가'.repeat(10_001), tags: [] }],
+    ['빈 글자', { text: ' ', tags: [] }],
+    ['501개의 태그', { text: '본문', tags: Array(501).fill('가') }],
+    ['21자 태그', { text: '본문', tags: ['가'.repeat(21)] }],
+    ['글자가 아닌 태그', { text: '본문', tags: [1] }],
+    ['태그 목록이 없음', { text: '본문' }],
+    ['JSON이 아님', 'hello'],
+    ['너무 큰 요청', { text: '본문', tags: [], extra: 'x'.repeat(200_001) }],
+  ])('%s은(는) 거절한다', async (_, body) => refused(request('POST', body), 400))
+
+  it.each(['DE', 'NO', 'CH', 'GB', 'RE'])('%s에서는 거절한다', async (country) => {
+    await refused(request('POST', good, { 'x-vercel-ip-country': country }), 403)
+  })
+
+  it('배포 환경에서 지역을 모르면 거절한다', async () => {
+    vi.stubEnv('VERCEL', '1')
+    await refused(request('POST', good), 403)
+    expect((await POST(request('POST', good, { 'x-vercel-ip-country': 'KR' }))).status).toBe(200)
+  })
+})
+
+describe('GET /api/tags', () => {
+  const check = async (req: NextRequest) => (await GET(req).json()) as unknown
+
+  it('쓸 수 있는지와 이유를 알려 준다', async () => {
+    expect(await check(request('GET'))).toEqual({ available: true, availability: 'ready' })
+    expect(await check(request('GET', undefined, {}, null))).toEqual({ available: false, availability: 'locked' })
+    expect(await check(request('GET', undefined, { 'x-vercel-ip-country': 'FR' }))).toMatchObject({ availability: 'region' })
+    vi.stubEnv('GEMINI_API_KEY', '')
+    expect(await check(request('GET'))).toEqual({ available: false, availability: 'off' })
+  })
+})
+
+describe('POST /api/tags', () => {
+  it('키는 헤더로만, 내용은 글자와 태그만 보낸다', async () => {
+    const response = await POST(request('POST', { ...good, title: '비밀 제목' }))
+    expect(await response.json()).toEqual({ tags: ['통계'] })
+    const [url, init] = gemini.mock.calls[0]
+    expect(String(url)).not.toContain('fake-gemini-key')
+    expect(String(init!.body)).not.toContain('비밀 제목')
+    expect(gemini).toHaveBeenCalledTimes(1)
+  })
+
+  it('끊기거나 모양이 틀린 답은 no_answer다', async () => {
+    gemini.mockRejectedValueOnce(new Error('timeout'))
+    expect(await (await POST(request('POST', good))).json()).toEqual({ reason: 'no_answer' })
+    gemini.mockResolvedValueOnce(Response.json(answer('태그는 통계입니다')))
+    expect(await (await POST(request('POST', good))).json()).toEqual({ reason: 'no_answer' })
+  })
+
+  it('실패를 흉내 내되, 배포 환경에서는 무시한다', async () => {
+    vi.stubEnv('AI_SIMULATE', 'daily_limit')
+    const response = await POST(request('POST', good))
+    expect([response.status, await response.json()]).toEqual([429, { reason: 'daily_limit' }])
+    vi.stubEnv('AI_SIMULATE', 'ip_limit')
+    expect(await (await POST(request('POST', good))).text()).toBe('')
+    expect(gemini).not.toHaveBeenCalled()
+    vi.stubEnv('VERCEL', '1')
+    expect((await POST(request('POST', good, { 'x-vercel-ip-country': 'KR' }))).status).toBe(200)
+  })
+})
+
+describe('AI 답 확인 (AI-05)', () => {
+  const parse = (value: unknown, known: string[] = []) => parseAnswer(answer(JSON.stringify(value)), known)
+
+  it('맞는 답은 다듬고, 이미 쓰는 태그의 표기를 따른다', () => {
+    expect(parse({ tags: [' #통계 ', 'ai', '통계'] }, ['AI'])).toEqual(['통계', 'AI'])
+    expect(parse({ tags: [] })).toEqual([])
+  })
+
+  it.each([
+    ['4개', { tags: ['가', '나', '다', '라'] }],
+    ['21자', { tags: ['가'.repeat(21)] }],
+    ['글자가 아님', { tags: [1] }],
+    ['빈 태그', { tags: [' '] }],
+    ['쉼표', { tags: ['가,나'] }],
+    ['보이지 않는 글자', { tags: ['가\u202e나'] }],
+    ['다른 모양', ['가']],
+  ])('%s인 답은 버린다', (_, value) => expect(parse(value)).toBeNull())
+
+  it('중간에 끊긴 답은 버린다', () => {
+    expect(parseAnswer(answer('{"tags":["가"]}', 'MAX_TOKENS'), [])).toBeNull()
+    expect(parseAnswer({ promptFeedback: { blockReason: 'OTHER' } }, [])).toBeNull()
+  })
+
+  it('실패 이유를 네 가지로 나눈다', () => {
+    const quota = (quotaId: string) => ({ error: { details: [{ violations: [{ quotaId }] }] } })
+    expect(reasonOf(429, quota('GenerateRequestsPerDayPerProjectPerModel-FreeTier'))).toBe('daily_limit')
+    expect(reasonOf(429, quota('GenerateRequestsPerMinutePerProjectPerModel-FreeTier'))).toBe('minute_limit')
+    expect(reasonOf(400, { error: { message: 'User location is not supported for the API use.' } })).toBe('region')
+    expect(reasonOf(503, null)).toBe('no_answer')
+  })
+})

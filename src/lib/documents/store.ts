@@ -19,8 +19,8 @@ export interface DocumentStore {
   addTags(docId: string, tags: Tag[]): Promise<void>
   /** 지운 이름을 기억해, 앱이 다시 붙이지 않게 합니다. (AI-03) */
   removeTag(docId: string, name: string): Promise<void>
-  /** 뽑은 글자와 태그를 넣고 분석을 끝냅니다. 그사이 직접 붙인 태그는 남깁니다. */
-  finishAnalysis(docId: string, result: Pick<Doc, 'pages' | 'status'>, tags: Tag[]): Promise<void>
+  /** 뽑은 글자, 태그, 상태를 저장합니다. 그사이 직접 붙인 태그는 남깁니다. */
+  saveAnalysis(docId: string, result: Pick<Doc, 'pages' | 'status'>, tags: Tag[]): Promise<void>
   getTopics(): Promise<Topics>
   /** 주제 고르기 창은 한 번만 띄웁니다. 띄우는 순간에 부릅니다. (RT-04) */
   markTopicsAsked(): Promise<void>
@@ -75,7 +75,7 @@ export function createMemoryStore(loadInitial: () => Promise<Doc[]>): DocumentSt
         removed.set(docId, (removed.get(docId) ?? new Set()).add(name))
         return { ...d, tags: d.tags.filter((t) => t.name !== name) }
       }),
-    finishAnalysis: (docId, result, tags) => update(docId, (d) => ({ ...attach(d, tags), ...result })),
+    saveAnalysis: (docId, result, tags) => update(docId, (d) => ({ ...attach(d, tags), ...result })),
     getTopics: async () => topics,
     async markTopicsAsked() {
       topics = { ...topics, asked: true }

@@ -1,8 +1,11 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import type { ScreenedFiles } from '@/lib/import/files'
-import { applyTopics, importFiles } from '@/lib/import/import-files'
+import { fetchAvailability, sendTagRequest, unlock } from '@/lib/ai/client'
+import type { Availability } from '@/lib/ai/contract'
+import { createTagger } from '@/lib/ai/queue'
+import { analyzeWithAi, applyTopics, importFiles, type ImportMode } from '@/lib/import/import-files'
 import { suggestTopics } from '@/lib/import/rule-tags'
-import { summarizeImport, type Notice } from '@/lib/import/summary'
+import { summarizeAi, summarizeImport, type Notice } from '@/lib/import/summary'
 import { buildLinks, parseTagInput } from './rules'
 import { loadSamples } from './samples'
 import { createMemoryStore, type DocumentStore } from './store'
@@ -20,13 +23,14 @@ export interface AnalysisState {
 export interface TopicRequest {
   /** 태그가 하나도 붙지 않은 문서 수 */
   untagged: number
-  /** 고른 주제를 붙여 볼 문서가 importedIds의 어디부터인지 */
+  /** 고른 주제를 붙여 볼 문서가 ruleIds의 어디부터인지 */
   from: number
   words: string[]
 }
 
 // 페이즈 6에서 이 한 줄을 DB와 드라이브 저장소로 바꿉니다.
 const store: DocumentStore = createMemoryStore(loadSamples)
+const tag = createTagger(sendTagRequest)
 let lastToastId = 0
 
 export function useDocuments() {
@@ -35,9 +39,13 @@ export function useDocuments() {
   const [analysis, setAnalysis] = useState<AnalysisState | null>(null)
   const [toasts, setToasts] = useState<ToastData[]>([])
   const [topicRequest, setTopicRequest] = useState<TopicRequest | null>(null)
-  const queue = useRef(Promise.resolve())
-  // 창이 떠 있는 동안 더 넣은 문서에도 고른 주제를 붙이려고 넣은 순서대로 모읍니다.
-  const importedIds = useRef<string[]>([])
+  // 확인이 끝나기 전에는 null입니다.
+  const [availability, setAvailability] = useState<Availability | null>(null)
+  // 파일 넣기와 AI 분석은 따로 줄을 섭니다. 분석 중에 더 넣은 문서도 목록에는 바로 보입니다. (IN-08)
+  const importQueue = useRef(Promise.resolve())
+  const aiQueue = useRef(Promise.resolve())
+  // 창이 떠 있는 동안 간이 태그로 넣은 문서에도 고른 주제를 붙이려고 끝난 순서대로 모읍니다.
+  const ruleIds = useRef<string[]>([])
 
   const refresh = useCallback(async () => setDocs(await store.list()), [])
   const notify = useCallback(
@@ -48,6 +56,7 @@ export function useDocuments() {
 
   const open = useCallback(async () => {
     setStatus('loading')
+    void fetchAvailability().then(setAvailability)
     try {
       await refresh()
       setStatus('ready')
@@ -56,8 +65,17 @@ export function useDocuments() {
     }
   }, [refresh])
 
-  /** 넣은 문서에 태그가 하나도 없으면, 처음 한 번만 주제를 묻습니다. (RT-04) */
+  /** 접근 키를 확인합니다. 맞으면 AI를 쓸 수 있는지 다시 묻습니다. */
+  const unlockAi = useCallback(async (key: string) => {
+    const result = await unlock(key)
+    if (result === 'ok') setAvailability(await fetchAvailability())
+    return result
+  }, [])
+
+  /** 간이 태그로 넣은 문서에 태그가 하나도 없으면, 처음 한 번만 주제를 묻습니다. (RT-04) */
   const askTopicsOnce = useCallback(async (docIds: string[]) => {
+    const from = ruleIds.current.length
+    ruleIds.current.push(...docIds)
     if ((await store.getTopics()).asked) return
     const untagged = (await store.list()).filter(
       (d) => docIds.includes(d.id) && d.status === 'done' && d.tags.length === 0,
@@ -66,32 +84,47 @@ export function useDocuments() {
     await store.markTopicsAsked()
     setTopicRequest({
       untagged: untagged.length,
-      from: importedIds.current.length - docIds.length,
+      from,
       words: suggestTopics(untagged),
     })
   }, [])
 
   const importDocuments = useCallback(
-    (files: ScreenedFiles) => {
-      const count = files.accepted.length
-      setAnalysis((a) => ({ total: (a?.total ?? 0) + count, done: a?.done ?? 0 }))
+    (files: ScreenedFiles, mode: ImportMode) => {
+      let left = files.accepted.length
+      setAnalysis((a) => ({ total: (a?.total ?? 0) + left, done: a?.done ?? 0 }))
+      const finish = (count: number) => {
+        if (count === 0) return
+        left -= count
+        setAnalysis((a) => a && (a.done + count >= a.total ? null : { ...a, done: a.done + count }))
+      }
+      const progress = { onChange: refresh, onFileDone: () => finish(1) }
+      const fail = () => {
+        finish(left)
+        notify({ tone: 'warn', message: '문서를 넣는 중에 문제가 생겼습니다. 다시 넣어 주세요', details: [] })
+      }
+
       // 넣는 중에 더 넣으면 뒤에 이어서 합니다.
-      queue.current = queue.current.then(async () => {
-        let left = count
-        const finishOne = () => {
-          left--
-          setAnalysis((a) => a && { ...a, done: a.done + 1 })
-        }
+      importQueue.current = importQueue.current.then(async () => {
         try {
-          const result = await importFiles(store, files, { onChange: refresh, onFileDone: finishOne })
+          const result = await importFiles(store, files, mode, progress)
           notify(summarizeImport(result))
-          importedIds.current.push(...result.ids)
-          await askTopicsOnce(result.ids)
+          if (result.aiIds.length > 0) {
+            aiQueue.current = aiQueue.current.then(async () => {
+              try {
+                const ai = await analyzeWithAi(store, tag, result.aiIds, progress)
+                summarizeAi(ai).forEach(notify)
+                if (ai.stop === 'region') setAvailability('region')
+                if (ai.stop === 'denied') setAvailability('locked')
+                await askTopicsOnce(ai.ruleIds)
+              } catch {
+                fail()
+              }
+            })
+          }
+          await askTopicsOnce(result.ruleIds)
         } catch {
-          notify({ tone: 'warn', message: '문서를 넣는 중에 문제가 생겼습니다. 다시 넣어 주세요', details: [] })
-        } finally {
-          while (left > 0) finishOne()
-          setAnalysis((a) => (a && a.done >= a.total ? null : a))
+          fail()
         }
       })
     },
@@ -104,7 +137,7 @@ export function useDocuments() {
       setTopicRequest(null)
       if (names.length === 0) return
       await store.addTopics(names)
-      const tagged = await applyTopics(store, names, importedIds.current.slice(topicRequest.from))
+      const tagged = await applyTopics(store, names, ruleIds.current.slice(topicRequest.from))
       await refresh()
       if (tagged === 0) {
         notify({
@@ -145,6 +178,8 @@ export function useDocuments() {
     analysis,
     toasts,
     topicRequest,
+    availability,
+    unlockAi,
     open,
     importDocuments,
     chooseTopics,
