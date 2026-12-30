@@ -123,7 +123,7 @@ export function FindPanel({
                   <span className="block truncate text-[11px] leading-snug text-faint">
                     {doc.status === 'analyzing' ? (
                       <span className="animate-[pulse-soft_1.4s_ease-in-out_infinite] text-accent-text">
-                        AI가 태그를 붙이는 중
+                        분석 중
                       </span>
                     ) : doc.tags.length > 0 ? (
                       doc.tags.map((t) => t.name).join(', ')

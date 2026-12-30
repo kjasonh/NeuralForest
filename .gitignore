@@ -25,3 +25,6 @@ yarn-error.log*
 
 # typescript
 *.tsbuildinfo
+
+# PDF.js 파일 (scripts/copy-pdfjs.mjs가 만듦)
+/public/pdfjs/

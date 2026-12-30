@@ -1,8 +1,15 @@
 import { useEffect, useState } from 'react'
 import { FileUp } from 'lucide-react'
+import { MAX_FILE_MB, MAX_FILES } from '@/lib/import/files'
 
-/** 파일을 끌어다 놓으면 넣기 창을 엽니다. 페이즈 4까지는 실제 파일을 읽지 않습니다. */
-export function DropOverlay({ onDrop }: { onDrop: () => void }) {
+interface Props {
+  onDrop: (data: DataTransfer) => void
+  /** 다른 창이 떠 있으면 새로 받지 않습니다. */
+  disabled: boolean
+}
+
+/** 파일이나 폴더를 끌고 오면 화면 전체가 놓는 자리로 바뀝니다. (화면 5번) */
+export function DropOverlay({ onDrop, disabled }: Props) {
   const [dragging, setDragging] = useState(false)
 
   useEffect(() => {
@@ -10,7 +17,7 @@ export function DropOverlay({ onDrop }: { onDrop: () => void }) {
     const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes('Files') ?? false
 
     const enter = (e: DragEvent) => {
-      if (!hasFiles(e)) return
+      if (!hasFiles(e) || disabled) return
       depth++
       setDragging(true)
     }
@@ -20,14 +27,16 @@ export function DropOverlay({ onDrop }: { onDrop: () => void }) {
       if (depth === 0) setDragging(false)
     }
     const over = (e: DragEvent) => {
-      if (hasFiles(e)) e.preventDefault()
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      if (disabled && e.dataTransfer) e.dataTransfer.dropEffect = 'none'
     }
     const drop = (e: DragEvent) => {
       if (!hasFiles(e)) return
       e.preventDefault()
       depth = 0
       setDragging(false)
-      onDrop()
+      if (!disabled && e.dataTransfer) onDrop(e.dataTransfer)
     }
 
     window.addEventListener('dragenter', enter)
@@ -40,15 +49,18 @@ export function DropOverlay({ onDrop }: { onDrop: () => void }) {
       window.removeEventListener('dragover', over)
       window.removeEventListener('drop', drop)
     }
-  }, [onDrop])
+  }, [onDrop, disabled])
 
   if (!dragging) return null
   return (
     // 화면 전체를 덮어, PDF 위에 놓아도 브라우저가 파일을 열지 않고 앱이 받게 합니다.
     <div aria-hidden className="fixed inset-0 z-50 p-3">
-      <div className="flex h-full flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-rose bg-bg/85 text-accent-text">
+      <div className="flex h-full flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-rose bg-bg/90 text-accent-text">
         <FileUp className="size-8" />
-        <p className="text-base font-semibold">여기에 놓으면 문서를 넣을 수 있습니다</p>
+        <p className="text-lg font-bold text-text">여기에 놓으면 보관함에 들어갑니다</p>
+        <p className="text-[13px] text-sub">
+          PDF, MD 파일이나 폴더. 파일 하나에 {MAX_FILE_MB}MB, 한 번에 {MAX_FILES}개까지
+        </p>
       </div>
     </div>
   )
