@@ -16,6 +16,7 @@ const MAIN_BUTTON = 'h-12 rounded-md bg-rose px-7 text-[15px] font-semibold text
 const LOGIN_ERROR: Record<string, string> = {
   failed: '로그인하지 못했습니다. 다시 눌러 주세요.',
   drive_denied: '원본을 저장하려면 구글 드라이브 권한이 필요합니다. 다시 로그인하면서 권한을 허용해 주세요.',
+  not_allowed: '지금은 허용한 계정만 가입할 수 있습니다. 로그인하지 않고 "체험해 보기"로 둘러볼 수 있습니다.',
   deleted: '계정과 서버에 저장한 기록을 모두 지웠습니다. 원본은 내 구글 드라이브에 그대로 있습니다.',
 }
 

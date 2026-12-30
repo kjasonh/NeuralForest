@@ -440,13 +440,15 @@ export function createLibrary(query: Query, userId: string) {
 export type Library = ReturnType<typeof createLibrary>
 
 /** 구글 계정 번호로 사람을 찾고, 없으면 만듭니다. 이메일은 바뀔 수 있어 구분에 쓰지 않습니다. */
-export async function signIn(query: Query, googleId: string, email: string): Promise<string> {
+/** 이미 가입한 사람은 언제나 들어오고, 처음 온 사람은 mayJoin일 때만 가입합니다. 들어오지 못하면 null입니다. (ST-10) */
+export async function signIn(query: Query, googleId: string, email: string, mayJoin: boolean): Promise<string | null> {
   const [user] = await query<{ id: string }>(
-    `insert into users (google_id, email) values ($1, $2)
+    `insert into users (google_id, email)
+     select $1::text, $2::text where $3::boolean or exists (select 1 from users where google_id = $1::text)
      on conflict (google_id) do update set email = excluded.email returning id`,
-    [googleId, email],
+    [googleId, email, mayJoin],
   )
-  return user.id
+  return user?.id ?? null
 }
 
 /** 계정을 지운 뒤에 남은 쿠키로는 쓸 수 없게 합니다. */
