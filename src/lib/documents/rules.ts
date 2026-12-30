@@ -35,6 +35,9 @@ export function isScanned(type: DocType, pages: string[]): boolean {
   return chars < SCAN_CHARS_PER_PAGE * Math.max(pages.length, 1)
 }
 
+/** 카드에 보여 줄 MD 본문의 앞부분입니다. PDF는 첫 쪽 그림을 씁니다. */
+export const excerptOf = (type: DocType, pages: string[]) => (type === 'md' ? (pages[0] ?? '').slice(0, 500) : '')
+
 /** 최근에 넣은 문서가 위에 옵니다. (FD-01) */
 export function sortByAddedAt(docs: Doc[]): Doc[] {
   return [...docs].sort((a, b) => Date.parse(b.addedAt) - Date.parse(a.addedAt))

@@ -1,0 +1,254 @@
+import { downloadOriginal, DriveError, uploadOriginal } from '@/lib/drive/client'
+import { mergeTags, sortByAddedAt } from './rules'
+import type { BigPack, Home } from '@/lib/packs/types'
+import { createPreviewCache, toBase64 } from './preview'
+import { createPreviewUrls, SaveError, type DocumentStore, type SaveInput, type Topics } from './store'
+import type { Doc, Tag } from './types'
+
+/*
+ * 로그인한 사람의 보관함입니다. 글자, 태그, 한 줄 설명, 첫 쪽 그림은 우리 서버에, 원본은 드라이브에 저장합니다. (ST-02, ST-03)
+ * 서버에 저장한 뒤에 화면의 목록을 고칩니다.
+ */
+
+export class LoginRequiredError extends Error {}
+
+class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(code)
+  }
+}
+
+async function api<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: object): Promise<T> {
+  const response = await fetch(`/api/${path}`, {
+    method,
+    ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+  })
+  if (response.status === 401) throw new LoginRequiredError()
+  const answer = (await response.json().catch(() => ({}))) as T & { error?: string }
+  if (!response.ok) throw new ApiError(response.status, answer.error ?? 'failed')
+  return answer
+}
+
+/** 서버 함수가 받을 수 있는 크기(4.5MB)를 넘지 않게 나눕니다. */
+const MAX_CHUNK_BYTES = 3_500_000
+
+export function splitPages(pages: string[], maxBytes = MAX_CHUNK_BYTES): { no: number; text: string }[][] {
+  const encoder = new TextEncoder()
+  const chunks: { no: number; text: string }[][] = []
+  let size = Infinity
+  for (const [index, text] of pages.entries()) {
+    // JSON으로 바꾸면 따옴표와 줄바꿈이 길어지므로 바꾼 뒤의 크기로 셉니다.
+    const bytes = encoder.encode(JSON.stringify(text)).length + 30
+    if (bytes > maxBytes) throw new SaveError('too_long')
+    if (size + bytes > maxBytes) {
+      chunks.push([])
+      size = 0
+    }
+    chunks.at(-1)!.push({ no: index + 1, text })
+    size += bytes
+  }
+  return chunks
+}
+
+type ServerDoc = Omit<Doc, 'file' | 'pages' | 'unsaved'> & { saved: boolean }
+
+const KEEP_OPEN = 5
+
+/** owner는 첫 쪽 그림을 브라우저에 보관할 때 계정을 나누는 이름입니다. */
+export function createRemoteStore(owner = ''): DocumentStore {
+  let packs: BigPack[] = []
+  const cache = createPreviewCache(owner)
+  const previews = createPreviewUrls(async (docId) => {
+    const kept = await cache.read(docId)
+    if (kept) return kept
+    const response = await fetch(`/api/documents/${docId}/preview`)
+    if (response.status === 404) return null
+    if (!response.ok) throw new ApiError(response.status, 'failed')
+    const image = await response.blob()
+    await cache.write(docId, image)
+    return image
+  })
+  let loading: Promise<void> | null = null
+  let docs: Doc[] = []
+  let topics: Topics = { names: [], asked: false }
+  /** 아직 서버에 자리가 없는 문서. 그동안 붙인 태그는 저장이 끝날 때 함께 보냅니다. */
+  const local = new Set<string>()
+  /** 드라이브에서 받은 원본의 주소. 최근에 연 몇 개만 남깁니다. */
+  const opened = new Map<string, Promise<string>>()
+
+  const ready = () => {
+    loading ??= api<{ docs: ServerDoc[]; packs: BigPack[]; topics: Topics }>('GET', 'library').then(
+      (library) => {
+        docs = library.docs.map(({ saved, ...doc }) => ({ ...doc, file: '', pages: [], unsaved: !saved }))
+        packs = library.packs
+        topics = library.topics
+      },
+      (error) => {
+        loading = null
+        throw error
+      },
+    )
+    return loading
+  }
+
+  const update = (docId: string, change: (doc: Doc) => Doc) => {
+    docs = docs.map((d) => (d.id === docId ? change(d) : d))
+  }
+
+  async function save(doc: Doc, { file, pages, mode, preview }: SaveInput): Promise<string> {
+    // 보낼 수 없는 글이면 드라이브에 올리기 전에 멈춥니다.
+    const chunks = splitPages(pages)
+    const created = await api<{ id: string; driveFileId: string | null }>('POST', 'documents', {
+      id: doc.id,
+      title: doc.title,
+      type: doc.type,
+      hash: doc.hash,
+      pageCount: pages.length,
+      addedAt: doc.addedAt,
+      mode,
+    })
+    const path = `documents/${created.id}`
+    let { driveFileId } = created
+    if (!driveFileId) {
+      driveFileId = await uploadOriginal(file.name, doc.type === 'pdf' ? 'application/pdf' : 'text/markdown', file)
+      await api('PUT', `${path}/original`, { driveFileId })
+    }
+    for (const chunk of chunks) await api('PUT', `${path}/pages`, { pages: chunk })
+    local.delete(doc.id)
+    update(doc.id, (d) => ({ ...d, id: created.id, driveFileId, pages, mode, unsaved: false }))
+    const early = docs.find((d) => d.id === created.id)?.tags ?? []
+    if (early.length > 0) await api('POST', `${path}/tags`, { tags: early })
+    if (preview) {
+      previews.move(doc.id, created.id)
+      void cache.write(created.id, preview.image)
+      const { width, height } = preview
+      // 그림은 없어도 되므로 저장 실패로 보지 않습니다.
+      await toBase64(preview.image)
+        .then((image) => api('PUT', `${path}/preview`, { image, width, height }))
+        .catch(() => {})
+    }
+    return created.id
+  }
+
+  return {
+    async list() {
+      await ready()
+      return docs
+    },
+
+    async add(added) {
+      await ready()
+      const ids = new Set(added.map((d) => d.id))
+      const known = new Set(docs.map((d) => d.id))
+      for (const id of ids) if (!known.has(id)) local.add(id)
+      docs = sortByAddedAt([...added, ...docs.filter((d) => !ids.has(d.id))])
+    },
+
+    async persist(docId, input) {
+      const doc = docs.find((d) => d.id === docId)
+      if (!doc) throw new SaveError('failed')
+      try {
+        return await save(doc, input)
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'duplicate') {
+          // 다른 창에서 같은 문서를 먼저 넣었습니다. 목록은 다음에 열 때 맞춰집니다.
+          docs = docs.filter((d) => d.id !== docId)
+          local.delete(docId)
+          throw new SaveError('duplicate')
+        }
+        update(docId, (d) => ({ ...d, unsaved: true }))
+        if (error instanceof SaveError) throw error
+        if (error instanceof LoginRequiredError) throw new SaveError('login')
+        if (error instanceof DriveError) throw new SaveError(error.reason)
+        const known = error instanceof ApiError && (error.code === 'full' || error.code === 'too_long')
+        throw new SaveError(known ? (error.code as 'full' | 'too_long') : 'failed')
+      }
+    },
+
+    async loadPages(docId) {
+      const doc = docs.find((d) => d.id === docId)
+      if (!doc || doc.pages.length > 0) return doc?.pages ?? []
+      const { pages } = await api<{ pages: string[] }>('GET', `documents/${docId}/pages`)
+      update(docId, (d) => ({ ...d, pages }))
+      return pages
+    },
+
+    async openOriginal(doc) {
+      if (doc.file) return doc.file
+      if (!doc.driveFileId) throw new DriveError('failed')
+      let address = opened.get(doc.id)
+      if (!address) {
+        address = downloadOriginal(doc.driveFileId).then((blob) =>
+          // 드라이브가 알려 준 형식을 믿지 않고 PDF로만 엽니다.
+          URL.createObjectURL(blob.slice(0, blob.size, 'application/pdf')),
+        )
+        // 실패는 기억하지 않아 다시 열어 볼 수 있습니다.
+        address.catch(() => opened.delete(doc.id))
+      }
+      opened.delete(doc.id)
+      opened.set(doc.id, address)
+      if (opened.size > KEEP_OPEN) {
+        const [oldest, old] = opened.entries().next().value!
+        opened.delete(oldest)
+        void old.then(URL.revokeObjectURL, () => {})
+      }
+      return address
+    },
+
+    async addTags(docId: string, tags: Tag[]) {
+      if (tags.length === 0) return
+      if (local.has(docId)) return update(docId, (d) => ({ ...d, tags: mergeTags(d.tags, tags) }))
+      const answer = await api<{ tags: Tag[] }>('POST', `documents/${docId}/tags`, { tags: mergeTags([], tags) })
+      update(docId, (d) => ({ ...d, tags: answer.tags }))
+    },
+
+    async removeTag(docId, name) {
+      if (!local.has(docId)) await api('DELETE', `documents/${docId}/tags`, { name })
+      update(docId, (d) => ({ ...d, tags: d.tags.filter((t) => t.name !== name) }))
+    },
+
+    async saveAnalysis(docId, { pages, status, summary }, tags) {
+      if (status === 'analyzing') return update(docId, (d) => ({ ...d, pages, status }))
+      const answer = await api<{ tags: Tag[] }>('PUT', `documents/${docId}/analysis`, { status, tags, summary })
+      update(docId, (d) => ({ ...d, pages, status, summary, tags: answer.tags }))
+    },
+
+    getTopics: async () => topics,
+    async markTopicsAsked() {
+      topics = { ...topics, asked: true }
+      await api('POST', 'topics', {})
+    },
+    async addTopics(names) {
+      await api('POST', 'topics', { names })
+      topics = { ...topics, names: [...new Set([...topics.names, ...names])] }
+    },
+    async showPreview(docId, { image }) {
+      previews.set(docId, image)
+      update(docId, (d) => ({ ...d, hasPreview: true }))
+    },
+    loadPreview: (docId) => previews.get(docId),
+    packs: async () => packs,
+    async organize(docIds) {
+      const answer = await api<{ packs: BigPack[]; homes: Record<string, Home | null> }>('POST', 'packs', {
+        docIds: docIds.filter((id) => !local.has(id)),
+      })
+      packs = answer.packs
+      docs = docs.map((d) => (d.id in answer.homes ? { ...d, home: answer.homes[d.id] } : d))
+    },
+    async updatePack(packId, change) {
+      await api('PUT', `packs/${packId}`, { ...change, ...(change.name === null && { name: '' }) })
+      packs = packs.map((g) => (g.id === packId ? { ...g, ...change, locked: true } : g))
+    },
+    async pickHome(docId, name) {
+      await api('PUT', `documents/${docId}/card`, { home: name })
+      update(docId, (d) => ({ ...d, home: { name, why: 'manual' } }))
+    },
+    async pickTier(docId, tierPick) {
+      await api('PUT', `documents/${docId}/card`, { tier: tierPick })
+      update(docId, (d) => ({ ...d, tierPick }))
+    },
+  }
+}

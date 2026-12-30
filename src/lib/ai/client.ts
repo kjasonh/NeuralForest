@@ -1,8 +1,9 @@
+import { checkSummary } from '@/lib/documents/summary'
 import { FAILURE_REASONS, type Availability, type FailureReason, type TagRequest } from './contract'
 
-/** ip_limit은 방화벽이 막은 것, denied는 접근 키가 없거나 만료된 것입니다. */
+/** ip_limit은 방화벽이 막은 것, denied는 로그인하지 않았거나 로그인이 끝난 것입니다. */
 export type Failure = FailureReason | 'ip_limit' | 'denied'
-export type Answer = { tags: string[] } | { failure: Failure }
+export type Answer = { tags: string[]; summary?: string | null } | { failure: Failure }
 
 export async function fetchAvailability(): Promise<Availability> {
   try {
@@ -14,19 +15,6 @@ export async function fetchAvailability(): Promise<Availability> {
   }
 }
 
-export async function unlock(key: string): Promise<'ok' | 'wrong' | 'failed'> {
-  try {
-    const response = await fetch('/api/access', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ key }),
-    })
-    return response.ok ? 'ok' : response.status === 401 ? 'wrong' : 'failed'
-  } catch {
-    return 'failed'
-  }
-}
-
 export async function sendTagRequest(request: TagRequest): Promise<Answer> {
   try {
     const response = await fetch('/api/tags', {
@@ -35,8 +23,10 @@ export async function sendTagRequest(request: TagRequest): Promise<Answer> {
       body: JSON.stringify(request),
       signal: AbortSignal.timeout(30_000),
     })
-    const body = (await response.json().catch(() => null)) as { tags?: unknown; reason?: unknown } | null
-    if (response.ok && Array.isArray(body?.tags)) return { tags: body.tags as string[] }
+    const body = (await response.json().catch(() => null)) as { tags?: unknown; summary?: unknown; reason?: unknown } | null
+    if (response.ok && Array.isArray(body?.tags)) {
+      return { tags: body.tags as string[], summary: checkSummary(body.summary) }
+    }
     const reason = FAILURE_REASONS.find((r) => r === body?.reason)
     if (reason) return { failure: reason }
     if (response.status === 429) return { failure: 'ip_limit' }

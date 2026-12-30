@@ -17,6 +17,8 @@ interface Props {
   onClearFilters: () => void
   selectedId: string | undefined
   onSelect: (id: string) => void
+  /** 목록의 문서에 마우스를 올렸을 때. 그래프가 그 문서의 연결을 보여 줍니다. */
+  onPeek?: (id: string | null) => void
   className?: string
 }
 
@@ -31,6 +33,7 @@ export function FindPanel({
   onClearFilters,
   selectedId,
   onSelect,
+  onPeek,
   className,
 }: Props) {
   const [expanded, setExpanded] = useState(false)
@@ -109,6 +112,8 @@ export function FindPanel({
               <button
                 type="button"
                 onClick={() => onSelect(doc.id)}
+                onPointerEnter={() => onPeek?.(doc.id)}
+                onPointerLeave={() => onPeek?.(null)}
                 aria-current={active ? 'true' : undefined}
                 className={cn(
                   'flex w-full gap-3 rounded-md px-2 py-1.5 text-left transition-colors',
@@ -121,7 +126,9 @@ export function FindPanel({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] leading-snug font-medium text-text">{doc.title}</span>
                   <span className="block truncate text-[11px] leading-snug text-faint">
-                    {doc.status === 'analyzing' ? (
+                    {doc.unsaved ? (
+                      <span className="text-accent-text">저장 실패</span>
+                    ) : doc.status === 'analyzing' ? (
                       <span className="animate-[pulse-soft_1.4s_ease-in-out_infinite] text-accent-text">
                         분석 중
                       </span>

@@ -1,5 +1,8 @@
 import 'server-only'
-import type { DocStatus, DocType, Tag } from '@/lib/documents/types'
+import type { DocStatus, DocType, ImportMode, Tag } from '@/lib/documents/types'
+import { organize, type OrganizeDoc } from '@/lib/packs/organize'
+import { HOME_TEXT } from '@/lib/packs/rules'
+import type { BigPack, Home, Tier } from '@/lib/packs/types'
 import type { Query } from './db'
 
 /*
@@ -11,8 +14,10 @@ import type { Query } from './db'
 export const LIMITS = {
   documents: 1_000,
   pagesPerDocument: 3_000,
-  /** 계정 하나가 저장할 수 있는 글자의 크기 */
+  /** 계정 하나가 저장할 수 있는 글자와 첫 쪽 그림의 크기 */
   textBytes: 60 * 1024 * 1024,
+  /** 첫 쪽 그림 하나의 크기. 브라우저는 150KB까지로 줄여 보냅니다. */
+  previewBytes: 160 * 1024,
   aiCallsPerDay: 100,
 }
 
@@ -24,17 +29,46 @@ export interface StoredDoc {
   driveFileId: string | null
   pageCount: number
   status: DocStatus
+  mode: ImportMode
   addedAt: string
   /** 원본과 글자가 모두 저장됐는지 (ST-08) */
   saved: boolean
   tags: Tag[]
+  excerpt: string
+  summary: string
+  home: Home | null
+  tierPick: Tier | null
+  hasPreview: boolean
 }
 
-export type CreateResult = { id: string; state: 'created' | 'resumed' } | { state: 'duplicate' | 'full' }
+/** 카드에 보여 줄 MD 본문의 길이 */
+const EXCERPT = 500
+
+/** resumed면 저장되다 만 문서를 이어서 씁니다. 원본이 이미 드라이브에 있으면 다시 올리지 않습니다. */
+export type CreateResult =
+  | { state: 'created' | 'resumed'; id: string; driveFileId: string | null }
+  | { state: 'duplicate' | 'full' }
 
 /** 원본 번호가 있고, 저장된 쪽수가 전체 쪽수와 같아야 저장된 것입니다. */
 const SAVED = `(d.drive_file_id is not null
   and (select count(*) from document_pages p where p.document_id = d.id) = d.page_count)`
+
+/** 이 계정이 저장한 글자와 그림의 크기입니다. $1은 계정 번호입니다. */
+const STORED_BYTES = `(
+  select coalesce(sum(octet_length(p.text)), 0) from document_pages p
+  join documents d on d.id = p.document_id where d.user_id = $1
+) + (
+  select coalesce(sum(octet_length(v.image)), 0) from document_previews v
+  join documents d on d.id = v.document_id where d.user_id = $1
+)`
+
+const HOME = `case when d.home_tag_id is null then null else json_build_object(
+  'name', (select name from tags where id = d.home_tag_id), 'why', d.home_why) end`
+const TAGS = `coalesce((
+  select json_agg(json_build_object('name', t.name, 'source', dt.source) order by dt.seq)
+  from document_tags dt join tags t on t.id = dt.tag_id
+  where dt.document_id = d.id and dt.removed_at is null
+), '[]'::json)`
 
 export function createLibrary(query: Query, userId: string) {
   /** 태그 이름을 만들고 문서에 붙입니다. 앱이 붙이는 태그는 지운 적이 있으면 건너뜁니다. */
@@ -60,45 +94,54 @@ export function createLibrary(query: Query, userId: string) {
     )
   }
 
+  const tagsOf = async (docId: string): Promise<Tag[]> =>
+    query<Tag>(
+      `select t.name, dt.source from document_tags dt
+       join tags t on t.id = dt.tag_id join documents d on d.id = dt.document_id
+       where d.user_id = $1 and d.id = $2 and dt.removed_at is null order by dt.seq`,
+      [userId, docId],
+    )
+
   return {
     async list(): Promise<StoredDoc[]> {
       return query<StoredDoc>(
         `select d.id, d.title, d.type, d.hash, d.drive_file_id as "driveFileId", d.page_count as "pageCount",
-                d.status, to_char(d.added_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "addedAt",
+                d.status, d.mode, to_char(d.added_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "addedAt",
                 ${SAVED} as saved,
-                coalesce((
-                  select json_agg(json_build_object('name', t.name, 'source', dt.source) order by dt.seq)
-                  from document_tags dt join tags t on t.id = dt.tag_id
-                  where dt.document_id = d.id and dt.removed_at is null
-                ), '[]'::json) as tags
+                ${TAGS} as tags, d.summary, ${HOME} as home, d.tier_override as "tierPick",
+                case when d.type = 'md' then coalesce(
+                  (select left(p.text, ${EXCERPT}) from document_pages p where p.document_id = d.id and p.page_no = 1), ''
+                ) else '' end as excerpt,
+                exists (select 1 from document_previews v where v.document_id = d.id) as "hasPreview"
          from documents d where d.user_id = $1 order by d.added_at desc, d.id`,
         [userId],
       )
     },
 
     /** 문서 자리를 만듭니다. 같은 내용이 저장되다 만 적이 있으면 그 자리를 이어서 씁니다. (IN-03, ST-07) */
-    async create(doc: Pick<StoredDoc, 'title' | 'type' | 'hash' | 'pageCount' | 'addedAt'>): Promise<CreateResult> {
-      const [existing] = await query<{ id: string; saved: boolean }>(
-        `select d.id, ${SAVED} as saved from documents d where d.user_id = $1 and d.hash = $2`,
+    async create(
+      doc: Pick<StoredDoc, 'id' | 'title' | 'type' | 'hash' | 'pageCount' | 'addedAt' | 'mode'>,
+    ): Promise<CreateResult> {
+      const [existing] = await query<{ id: string; driveFileId: string | null; saved: boolean }>(
+        `select d.id, d.drive_file_id as "driveFileId", ${SAVED} as saved from documents d where d.user_id = $1 and d.hash = $2`,
         [userId, doc.hash],
       )
       if (existing?.saved) return { state: 'duplicate' }
       if (existing) {
-        await query('update documents set page_count = $3 where id = $2 and user_id = $1', [
-          userId,
-          existing.id,
-          doc.pageCount,
-        ])
-        return { id: existing.id, state: 'resumed' }
+        await query(
+          `update documents set page_count = $3, mode = $4, status = 'analyzing' where id = $2 and user_id = $1`,
+          [userId, existing.id, doc.pageCount, doc.mode],
+        )
+        return { state: 'resumed', id: existing.id, driveFileId: existing.driveFileId }
       }
       const [created] = await query<{ id: string }>(
-        `insert into documents (user_id, title, type, hash, page_count, status, added_at)
-         select $1, $2, $3, $4, $5, 'analyzing', $6
+        `insert into documents (user_id, title, type, hash, page_count, status, added_at, id, mode)
+         select $1, $2, $3, $4, $5, 'analyzing', $6, $8, $9
          where (select count(*) from documents where user_id = $1) < $7
-         on conflict (user_id, hash) do nothing returning id`,
-        [userId, doc.title, doc.type, doc.hash, doc.pageCount, doc.addedAt, LIMITS.documents],
+         on conflict do nothing returning id`,
+        [userId, doc.title, doc.type, doc.hash, doc.pageCount, doc.addedAt, LIMITS.documents, doc.id, doc.mode],
       )
-      if (created) return { id: created.id, state: 'created' }
+      if (created) return { state: 'created', id: created.id, driveFileId: null }
       // 자리가 없거나, 다른 창에서 같은 문서를 막 넣은 경우입니다.
       const [raced] = await query('select 1 from documents where user_id = $1 and hash = $2', [userId, doc.hash])
       return { state: raced ? 'duplicate' : 'full' }
@@ -111,10 +154,7 @@ export function createLibrary(query: Query, userId: string) {
         `with doc as (
            select id from documents where id = $2 and user_id = $1
              and page_count >= (select max(n) from unnest($3::int[]) n)
-             and (
-               select coalesce(sum(octet_length(p.text)), 0) from document_pages p
-               join documents d on d.id = p.document_id where d.user_id = $1
-             ) + (select sum(octet_length(t)) from unnest($4::text[]) t) <= $5::bigint
+             and ${STORED_BYTES} + (select sum(octet_length(t)) from unnest($4::text[]) t) <= $5::bigint
          )
          insert into document_pages (document_id, page_no, text)
          select doc.id, input.no, input.text from doc, unnest($3::int[], $4::text[]) as input(no, text)
@@ -143,11 +183,21 @@ export function createLibrary(query: Query, userId: string) {
       return rows.map((row) => row.text)
     },
 
-    addTags: attachTags,
-
-    async finishAnalysis(docId: string, status: DocStatus, tags: Tag[]) {
+    /** 붙인 뒤의 태그를 돌려줍니다. 지운 적이 있는 태그는 빠질 수 있습니다. */
+    async addTags(docId: string, tags: Tag[]): Promise<Tag[]> {
       await attachTags(docId, tags)
-      await query('update documents set status = $3 where id = $2 and user_id = $1', [userId, docId, status])
+      return tagsOf(docId)
+    },
+
+    /** 분석을 끝냅니다. 다른 창에서 이미 끝냈으면 태그를 더 붙이지 않습니다. (AI-02) */
+    async finishAnalysis(docId: string, status: DocStatus, tags: Tag[], summary = ''): Promise<Tag[]> {
+      const finished = await query(
+        `update documents set status = $3, summary = $4
+         where id = $2 and user_id = $1 and status = 'analyzing' returning id`,
+        [userId, docId, status, summary],
+      )
+      if (finished.length > 0) await attachTags(docId, tags)
+      return tagsOf(docId)
     },
 
     async removeTag(docId: string, name: string) {
@@ -179,6 +229,134 @@ export function createLibrary(query: Query, userId: string) {
          on conflict (user_id, name) do update set is_topic = true`,
         [userId, [...new Set(names)]],
       )
+    },
+
+    /** 첫 쪽 그림(WebP)을 저장합니다. 계정의 저장량을 넘거나 내 문서가 아니면 false입니다. */
+    async savePreview(docId: string, image: Buffer, width: number, height: number): Promise<boolean> {
+      const rows = await query(
+        `insert into document_previews (document_id, image, width, height)
+         select d.id, decode($3, 'base64'), $4, $5 from documents d
+         where d.id = $2 and d.user_id = $1 and ${STORED_BYTES} + $6::bigint <= $7::bigint
+         on conflict (document_id) do update set image = excluded.image, width = excluded.width, height = excluded.height
+         returning document_id`,
+        [userId, docId, image.toString('base64'), width, height, image.byteLength, LIMITS.textBytes],
+      )
+      return rows.length > 0
+    },
+
+    async preview(docId: string): Promise<Buffer | null> {
+      const [row] = await query<{ image: string }>(
+        `select encode(v.image, 'base64') as image from document_previews v join documents d on d.id = v.document_id
+         where d.user_id = $1 and d.id = $2`,
+        [userId, docId],
+      )
+      return row ? Buffer.from(row.image, 'base64') : null
+    },
+
+    async packs(): Promise<BigPack[]> {
+      return query<BigPack>(
+        `select g.id, g.name, g.color, g.locked, json_agg(t.name order by t.id) as tags
+         from big_packs g join tags t on t.big_pack_id = g.id where g.user_id = $1 group by g.id order by min(t.id)`,
+        [userId],
+      )
+    },
+
+    /** 큰 팩과 대표 팩을 다시 맞추고 바뀐 것을 돌려줍니다. changed는 새로 넣었거나 태그를 고친 문서입니다. */
+    async organize(changed: string[]): Promise<{ packs: BigPack[]; homes: Record<string, Home | null> }> {
+      const [docs, saved] = await Promise.all([
+        query<OrganizeDoc>(
+          `select d.id, d.title, ${TAGS} as tags, ${HOME} as home from documents d
+           where d.user_id = $1 order by d.added_at desc, d.id`,
+          [userId],
+        ),
+        this.packs(),
+      ])
+      const { packs, homes } = await organize({
+        docs,
+        saved,
+        changed: new Set(changed),
+        newId: () => crypto.randomUUID(),
+        readTexts: async (ids) => {
+          const rows = await query<{ id: string; text: string }>(
+            `select p.document_id as id, left(string_agg(left(p.text, ${HOME_TEXT}), ' ' order by p.page_no), ${HOME_TEXT}) as text
+             from document_pages p join documents d on d.id = p.document_id
+             where d.user_id = $1 and d.id = any($2::uuid[]) and p.page_no <= 30 group by p.document_id`,
+            [userId, ids],
+          )
+          return new Map(rows.map((row) => [row.id, row.text]))
+        },
+      })
+
+      const flat = (list: BigPack[]) => list.flatMap((g) => g.tags.map((name) => `${g.id} ${name}`)).sort().join('\n')
+      const changedPacks = flat(packs) !== flat(saved)
+      if (changedPacks) {
+        // 이미 있는 큰 팩의 이름과 색은 건드리지 않습니다.
+        await query(
+          `insert into big_packs (id, user_id, color) select id, $1, color from unnest($2::uuid[], $3::int[]) as t(id, color)
+           on conflict (id) do nothing`,
+          [userId, packs.map((g) => g.id), packs.map((g) => g.color)],
+        )
+        const members = packs.flatMap((g) => g.tags.map((name) => ({ id: g.id, name })))
+        await query(
+          `update tags t set big_pack_id = input.id
+           from tags me left join unnest($2::uuid[], $3::text[]) as input(id, name) on input.name = me.name
+           where t.id = me.id and me.user_id = $1 and t.big_pack_id is distinct from input.id`,
+          [userId, members.map((m) => m.id), members.map((m) => m.name)],
+        )
+        await query(
+          `delete from big_packs g where g.user_id = $1 and not exists (select 1 from tags t where t.big_pack_id = g.id)`,
+          [userId],
+        )
+      }
+      // 다시 불러왔을 때와 같은 순서로 돌려주어 큰 팩의 자리와 자동으로 붙는 이름이 바뀌지 않게 합니다.
+      const stored = changedPacks ? await this.packs() : saved
+      if (homes.size > 0) {
+        const rows = [...homes]
+        await query(
+          `update documents d set home_tag_id = t.id, home_why = input.why
+           from unnest($2::uuid[], $3::text[], $4::text[]) as input(id, name, why)
+           left join tags t on t.user_id = $1 and t.name = input.name
+           where d.id = input.id and d.user_id = $1
+             -- 계산하는 사이에 직접 고른 값은 지킵니다.
+             and (d.home_why is distinct from 'manual' or not exists (
+               select 1 from document_tags dt
+               where dt.document_id = d.id and dt.tag_id = d.home_tag_id and dt.removed_at is null
+             ))`,
+          [userId, rows.map(([id]) => id), rows.map(([, h]) => h?.name ?? null), rows.map(([, h]) => h?.why ?? null)],
+        )
+      }
+      return { packs: stored, homes: Object.fromEntries(homes) }
+    },
+
+    /** 큰 팩의 이름이나 색을 직접 바꿉니다. 바꾼 큰 팩은 다시 묶을 때 지킵니다. (CP-03) */
+    async updatePack(packId: string, change: { name?: string | null; color?: number }): Promise<boolean> {
+      const rows = await query(
+        `update big_packs set locked = true, name = case when $3 then $4 else name end, color = coalesce($5::int, color)
+         where id = $2 and user_id = $1 returning id`,
+        [userId, packId, change.name !== undefined, change.name ?? null, change.color ?? null],
+      )
+      return rows.length > 0
+    },
+
+    /** 대표 팩을 직접 고릅니다. 그 문서에 붙은 태그만 고를 수 있습니다. (CP-04) */
+    async pickHome(docId: string, name: string): Promise<boolean> {
+      const rows = await query(
+        `update documents d set home_tag_id = t.id, home_why = 'manual' from document_tags dt join tags t on t.id = dt.tag_id
+         where d.id = $2 and d.user_id = $1 and t.name = $3 and dt.document_id = d.id and dt.removed_at is null
+         returning d.id`,
+        [userId, docId, name],
+      )
+      return rows.length > 0
+    },
+
+    /** 카드 등급을 직접 고릅니다. null이면 자동으로 돌아갑니다. (CP-05) */
+    async pickTier(docId: string, tier: Tier | null): Promise<boolean> {
+      const rows = await query('update documents set tier_override = $3 where id = $2 and user_id = $1 returning id', [
+        userId,
+        docId,
+        tier,
+      ])
+      return rows.length > 0
     },
 
     /** 문서와 글자, 태그를 지우고, 휴지통으로 옮길 원본 번호를 돌려줍니다. (ST-05) */

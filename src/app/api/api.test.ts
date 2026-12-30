@@ -1,15 +1,17 @@
 import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { hasAccess, issueAccessToken } from '@/lib/server/access'
 import { parseAnswer, reasonOf } from '@/lib/server/gemini'
 import { GET, POST } from './tags/route'
 
-const KEY = 'test-access-key-0123456789-0123456789'
+const takeAiCall = vi.fn(async () => true)
+const signedIn = vi.fn()
+vi.mock('@/lib/server/current-user', () => ({ currentUser: () => signedIn() as Promise<unknown> }))
 const gemini = vi.fn<typeof fetch>()
 const answer = (text: string, finishReason = 'STOP') => ({ candidates: [{ finishReason, content: { parts: [{ text }] } }] })
 
 beforeEach(() => {
-  vi.stubEnv('AI_ACCESS_KEY', KEY)
+  signedIn.mockReset().mockResolvedValue({ id: 'me', email: 'me@example.com', library: { takeAiCall } })
+  takeAiCall.mockReset().mockResolvedValue(true)
   vi.stubEnv('GEMINI_API_KEY', 'fake-gemini-key')
   vi.stubEnv('AI_SIMULATE', '')
   vi.stubEnv('VERCEL', '')
@@ -24,10 +26,10 @@ afterEach(() => {
 })
 
 const good = { text: '본문', tags: ['통계'] }
-function request(method: 'GET' | 'POST', body?: unknown, headers: Record<string, string> = {}, token = issueAccessToken(KEY)) {
+function request(method: 'GET' | 'POST', body?: unknown, headers: Record<string, string> = {}) {
   return new NextRequest('http://localhost/api/tags', {
     method,
-    headers: { ...(token && { cookie: `nf_access=${token}` }), ...headers },
+    headers,
     body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
   })
 }
@@ -38,30 +40,28 @@ describe('막기 (개발 계획 3-1)', () => {
     expect(gemini).not.toHaveBeenCalled()
   }
 
-  it('접근 키가 없거나 틀리면 제미나이를 부르지 않는다', async () => {
-    await refused(request('POST', good, {}, null), 401)
-    await refused(request('POST', good, {}, 'x'.repeat(64)), 401)
-    // 키 자체를 쿠키에 넣어도 통하지 않습니다.
-    await refused(request('POST', good, {}, KEY), 401)
+  it('로그인하지 않았거나 확인할 수 없으면 제미나이를 부르지 않는다', async () => {
+    signedIn.mockResolvedValue(null)
+    await refused(request('POST', good), 401)
+    signedIn.mockRejectedValue(new Error('db down'))
+    await refused(request('POST', good), 401)
   })
 
-  it.each(['AI_ACCESS_KEY', 'GEMINI_API_KEY'])('%s 설정이 없으면 거절한다', async (name) => {
-    const req = request('POST', good)
-    vi.stubEnv(name, '')
-    await refused(req, 401)
+  it('제미나이 키 설정이 없으면 거절한다', async () => {
+    vi.stubEnv('GEMINI_API_KEY', '')
+    await refused(request('POST', good), 401)
   })
 
-  it('짧은 접근 키는 없는 것으로 본다', () => {
-    vi.stubEnv('AI_ACCESS_KEY', 'short')
-    expect(issueAccessToken('short')).toBeNull()
-    expect(hasAccess('')).toBe(false)
+  it('계정의 하루 한도를 넘었거나 셀 수 없으면 부르지 않는다', async () => {
+    takeAiCall.mockResolvedValue(false)
+    await refused(request('POST', good), 429)
+    takeAiCall.mockRejectedValue(new Error('db down'))
+    await refused(request('POST', good), 429)
   })
 
-  it('접근 키를 바꾸면 예전 쿠키는 통하지 않는다', () => {
-    const token = issueAccessToken(KEY)!
-    expect(hasAccess(token)).toBe(true)
-    vi.stubEnv('AI_ACCESS_KEY', `${KEY}-new`)
-    expect(hasAccess(token)).toBe(false)
+  it('잘못된 요청은 하루 한도를 쓰지 않는다', async () => {
+    await refused(request('POST', { text: '' }), 400)
+    expect(takeAiCall).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -87,12 +87,13 @@ describe('막기 (개발 계획 3-1)', () => {
 })
 
 describe('GET /api/tags', () => {
-  const check = async (req: NextRequest) => (await GET(req).json()) as unknown
+  const check = async (req: NextRequest) => (await (await GET(req)).json()) as unknown
 
   it('쓸 수 있는지와 이유를 알려 준다', async () => {
     expect(await check(request('GET'))).toEqual({ available: true, availability: 'ready' })
-    expect(await check(request('GET', undefined, {}, null))).toEqual({ available: false, availability: 'locked' })
     expect(await check(request('GET', undefined, { 'x-vercel-ip-country': 'FR' }))).toMatchObject({ availability: 'region' })
+    signedIn.mockResolvedValue(null)
+    expect(await check(request('GET'))).toEqual({ available: false, availability: 'locked' })
     vi.stubEnv('GEMINI_API_KEY', '')
     expect(await check(request('GET'))).toEqual({ available: false, availability: 'off' })
   })
@@ -101,7 +102,7 @@ describe('GET /api/tags', () => {
 describe('POST /api/tags', () => {
   it('키는 헤더로만, 내용은 글자와 태그만 보낸다', async () => {
     const response = await POST(request('POST', { ...good, title: '비밀 제목' }))
-    expect(await response.json()).toEqual({ tags: ['통계'] })
+    expect(await response.json()).toEqual({ tags: ['통계'], summary: null })
     const [url, init] = gemini.mock.calls[0]
     expect(String(url)).not.toContain('fake-gemini-key')
     expect(String(init!.body)).not.toContain('비밀 제목')
@@ -131,8 +132,14 @@ describe('AI 답 확인 (AI-05)', () => {
   const parse = (value: unknown, known: string[] = []) => parseAnswer(answer(JSON.stringify(value)), known)
 
   it('맞는 답은 다듬고, 이미 쓰는 태그의 표기를 따른다', () => {
-    expect(parse({ tags: [' #통계 ', 'ai', '통계'] }, ['AI'])).toEqual(['통계', 'AI'])
-    expect(parse({ tags: [] })).toEqual([])
+    expect(parse({ tags: [' #통계 ', 'ai', '통계'] }, ['AI'])).toMatchObject({ tags: ['통계', 'AI'] })
+    expect(parse({ tags: [] })).toMatchObject({ tags: [] })
+  })
+
+  it('한 줄 설명은 다듬고, 비었거나 40자를 넘으면 설명만 버린다', () => {
+    const summary = (value: unknown) => parse({ tags: ['가'], summary: value })
+    expect(summary(' 기울기와\n결정계수 ')).toEqual({ tags: ['가'], summary: '기울기와 결정계수' })
+    for (const bad of ['', '가'.repeat(41), 3, undefined]) expect(summary(bad)).toEqual({ tags: ['가'], summary: null })
   })
 
   it.each([

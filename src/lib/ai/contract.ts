@@ -13,7 +13,7 @@ export type FailureReason = (typeof FAILURE_REASONS)[number]
 
 /**
  * AI를 쓸 수 있는지입니다.
- * locked는 로그인이 생기기 전(페이즈 6B)까지만 쓰는 상태로, 접근 키를 넣으면 풀립니다.
+ * locked는 로그인하지 않은 것, off는 서버에 설정이 없는 것입니다.
  */
 export type Availability = 'ready' | 'locked' | 'region' | 'off'
 

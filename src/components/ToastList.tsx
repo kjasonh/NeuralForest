@@ -30,6 +30,18 @@ export function ToastList({ toasts, onDismiss }: Props) {
                 {detail}
               </p>
             ))}
+            {toast.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDismiss(toast.id)
+                  toast.action?.run()
+                }}
+                className="mt-2 h-8 rounded-md border border-line px-3 text-xs text-text hover:bg-hover"
+              >
+                {toast.action.label}
+              </button>
+            )}
           </div>
           <button
             type="button"

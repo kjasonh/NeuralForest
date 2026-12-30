@@ -17,6 +17,7 @@ const samples = data.map(
     status: 'done',
     tags: d.tags.map((name) => ({ name, source: 'ai' })),
     pages: [],
+    pageCount: 1, excerpt: '', summary: '', home: null, tierPick: null, hasPreview: false,
   }),
 )
 const withTag = (docs: Doc[], id: string, name: string) =>

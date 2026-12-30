@@ -26,6 +26,22 @@
   --sage: #d8e1dc;
   --mauve: #9e8088;
 
+  /* 카드 (디자인 명세서 4장) */
+  --card-face: #ffffff;
+  --card-rim: #cfc8cc;
+  --card-soft: #564c52;
+  --card-mark: #7a3f50;
+  --card-shadow: 0 0 0 0.5px rgba(70, 48, 56, 0.12), 0 8px 22px rgba(70, 48, 56, 0.14);
+  --sheen: rgba(244, 172, 183, 0.3);
+  --chip-ai: #ffffff;
+  --chip-text: #47333a;
+  --chip-rule: #8b6e77;
+  --chip-manual: #9e8088;
+  --chip-none: #9a9095;
+  --desk: #e9e5e7;
+  --veil: rgba(58, 46, 51, 0.36);
+  --tie: #e07f92;
+
   --radius: 0.375rem;
 }
 
@@ -43,6 +59,21 @@
   --selected: rgba(244, 172, 183, 0.13);
   --node: #777078;
   --related: #ffcad4;
+
+  --card-face: #302d34;
+  --card-rim: #6e676d;
+  --card-soft: #dad2d7;
+  --card-mark: #ffcad4;
+  --card-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+  --sheen: rgba(255, 226, 232, 0.24);
+  --chip-ai: rgba(255, 255, 255, 0.15);
+  --chip-text: #f4e9ed;
+  --chip-rule: #d3c8ce;
+  --chip-manual: #c3aeb6;
+  --chip-none: #a89fa4;
+  --desk: #111012;
+  --veil: rgba(12, 11, 14, 0.62);
+  --tie: #f4acb7;
 }
 
 @theme inline {
@@ -68,6 +99,11 @@
   --color-peach: var(--peach);
   --color-sage: var(--sage);
   --color-mauve: var(--mauve);
+  --color-card-face: var(--card-face);
+  --color-card-soft: var(--card-soft);
+  --color-card-mark: var(--card-mark);
+  --color-desk: var(--desk);
+  --color-veil: var(--veil);
 
   /* shadcn/ui tokens, mapped onto the palette above */
   --color-background: var(--bg);
@@ -124,6 +160,45 @@
   }
 }
 
+@layer components {
+  .card-chip-home {
+    border-color: #b8934a;
+    background: linear-gradient(135deg, #f7e9c6, #dfc183 55%, #f1deaf);
+    color: #46320c;
+    font-weight: 600;
+  }
+  .card-chip-ai {
+    border-color: transparent;
+    background: var(--chip-ai);
+    color: var(--chip-text);
+  }
+  .card-chip-rule {
+    border: 1px dashed var(--chip-rule);
+    color: var(--chip-text);
+  }
+  .card-chip-manual {
+    border-color: var(--chip-manual);
+    color: var(--chip-text);
+  }
+  .card-chip-none {
+    border: 1px dashed var(--chip-none);
+    color: var(--card-soft);
+  }
+  .card-sheen {
+    background-image: linear-gradient(115deg, rgb(255 255 255 / 0) 38%, var(--sheen) 50%, rgb(255 255 255 / 0) 62%);
+    background-size: 260% 100%;
+  }
+  /* 가운데를 비워 테두리만 남깁니다. */
+  .card-rim {
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+  }
+  .card-fade {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent calc(100% - 3px));
+  }
+}
+
 @layer utilities {
   .thin-scroll {
     scrollbar-width: thin;
@@ -139,6 +214,19 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes card-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+}
+
+@keyframes swap-in {
+  from {
+    opacity: 0;
   }
 }
 

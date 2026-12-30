@@ -1,3 +1,4 @@
+import { renderPreview, type Preview } from '@/lib/documents/preview'
 import type { DocType } from '@/lib/documents/types'
 import { typeOf } from './files'
 
@@ -11,6 +12,9 @@ export class UnreadableFileError extends Error {
 
 export interface OpenedFile {
   type: DocType
+  pageCount: number
+  /** PDF 첫 쪽 그림. readPages보다 먼저 불러야 합니다. */
+  readPreview(): Promise<Preview | null>
   /** 쪽별로 뽑은 글자. MD는 한 칸입니다. */
   readPages(): Promise<string[]>
 }
@@ -61,6 +65,8 @@ async function openPdf(bytes: ArrayBuffer): Promise<OpenedFile> {
   })
   return {
     type: 'pdf',
+    pageCount: pdf.numPages,
+    readPreview: () => renderPreview(pdf),
     async readPages() {
       const readPage = async (number: number) => {
         try {
@@ -89,5 +95,5 @@ export async function openFile(name: string, bytes: ArrayBuffer): Promise<Opened
   if (bytes.byteLength === 0) throw new UnreadableFileError('empty')
   if (typeOf(name) === 'pdf') return openPdf(bytes)
   const text = decodeMarkdown(bytes)
-  return { type: 'md', readPages: async () => [text] }
+  return { type: 'md', pageCount: 1, readPreview: async () => null, readPages: async () => [text] }
 }

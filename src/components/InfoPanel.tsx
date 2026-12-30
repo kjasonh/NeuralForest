@@ -1,8 +1,11 @@
 import { useRef, useState, type FormEvent } from 'react'
+import { X } from 'lucide-react'
+import { Crown, typeLabel } from '@/components/Card'
 import { Button } from '@/components/ui/button'
 import { TagChip } from '@/components/TagChip'
 import type { Doc, RelatedDoc, TagSource } from '@/lib/documents/types'
-import { cn } from '@/lib/utils'
+import { TIER_NAMES } from '@/lib/packs/palette'
+import type { HomeWhy, Tier } from '@/lib/packs/types'
 
 const TAG_GROUPS: { source: TagSource; label: string }[] = [
   { source: 'ai', label: 'AI 태그' },
@@ -18,16 +21,40 @@ const formatAddedAt = (addedAt: string) =>
     minute: '2-digit',
   }).format(new Date(addedAt))
 
+const HOME_WHY: Record<HomeWhy, string> = {
+  manual: '직접 고른 대표 팩입니다.',
+  said: '제목과 본문에 팩 이름이 가장 많이 나와 대표로 정했습니다.',
+  near: '글이 가장 비슷한 문서가 모인 팩을 대표로 정했습니다.',
+  one: '이 팩에만 들어 있습니다.',
+}
+const TIERS: Tier[] = [0, 1, 2, 3, 4]
+
+export interface PackInfo {
+  autoTier: Tier
+  /** 다른 문서와 겹치는 태그 수 */
+  score: number
+  /** 점수의 순위 */
+  rank: number
+  docCount: number
+  /** 들어 있는 카드팩 */
+  packs: string[]
+  home?: string
+  why?: HomeWhy
+}
+
 interface Props {
   doc: Doc
   related: RelatedDoc[]
   onSelect: (id: string) => void
   onRemoveTag: (name: string) => void
   onAddTags: (raw: string) => void
-  className?: string
+  packs: PackInfo
+  onPickTier: (tier: Tier | null) => void
+  onPickHome: (name: string) => void
+  onClose: () => void
 }
 
-export function InfoPanel({ doc, related, onSelect, onRemoveTag, onAddTags, className }: Props) {
+export function InfoPanel({ doc, related, onSelect, onRemoveTag, onAddTags, packs, onPickTier, onPickHome, onClose }: Props) {
   const [draft, setDraft] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -45,22 +72,100 @@ export function InfoPanel({ doc, related, onSelect, onRemoveTag, onAddTags, clas
   return (
     <aside
       aria-label="문서 정보"
-      className={cn('thin-scroll w-[300px] shrink-0 overflow-y-auto border-l border-line bg-side', className)}
+      className="thin-scroll h-full overflow-y-auto border-l border-line bg-side select-text"
     >
       <section className="border-b border-line p-4">
-        <h3 className="mb-3 text-[13px] font-semibold">문서 정보</h3>
-        <dl className="grid grid-cols-[72px_1fr] gap-y-2 text-xs">
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="text-[13px] font-semibold">문서 정보</h3>
+          <button
+            type="button"
+            data-close
+            onClick={onClose}
+            aria-label="문서 닫기"
+            title="문서 닫기"
+            className="grid size-8 place-items-center rounded-full bg-hover text-text hover:bg-line"
+          >
+            <X className="size-4" aria-hidden />
+          </button>
+        </div>
+        <dl className="grid grid-cols-[72px_1fr] items-center gap-y-2 text-xs">
+          {doc.type === 'pdf' && (
+            <>
+              <dt className="self-start text-faint">제목</dt>
+              <dd className="text-pretty [overflow-wrap:anywhere]">{doc.title}</dd>
+            </>
+          )}
           <dt className="text-faint">형식</dt>
-          <dd>{doc.type.toUpperCase()}</dd>
+          <dd>{typeLabel(doc)}</dd>
           <dt className="text-faint">추가한 시각</dt>
           <dd>{formatAddedAt(doc.addedAt)}</dd>
+          {doc.driveFileId && (
+            <>
+              <dt className="text-faint">원본</dt>
+              <dd>내 구글 드라이브</dd>
+            </>
+          )}
+          <dt className="text-faint">
+            <label htmlFor="tier">카드 등급</label>
+          </dt>
+          <dd>
+            <select
+              id="tier"
+              value={doc.tierPick ?? 'auto'}
+              onChange={(event) => onPickTier(event.target.value === 'auto' ? null : (Number(event.target.value) as Tier))}
+              className="h-7 rounded-md border border-line bg-raise px-1.5 text-text"
+            >
+              <option value="auto">자동 ({TIER_NAMES[packs.autoTier]})</option>
+              {TIERS.map((tier) => (
+                <option key={tier} value={tier}>
+                  {TIER_NAMES[tier]}
+                </option>
+              ))}
+            </select>
+          </dd>
         </dl>
+        <p className="mt-2 text-xs leading-[18px] text-faint">
+          {doc.tierPick !== null
+            ? '직접 고른 등급입니다.'
+            : packs.score > 0
+              ? `다른 문서와 겹치는 태그 ${packs.score}개. 문서 ${packs.docCount}개 가운데 ${packs.rank}번째입니다.`
+              : '이어진 문서가 없습니다.'}
+        </p>
       </section>
+
+      {packs.packs.length > 0 && (
+        <section className="border-b border-line px-2 py-4">
+          <h3 id="packs-of-doc" className="mx-2 mb-1.5 text-[13px] font-semibold">
+            들어 있는 팩
+          </h3>
+          <div role="radiogroup" aria-labelledby="packs-of-doc">
+            {packs.packs.map((name) => (
+              <label key={name} className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-xs hover:bg-hover">
+                <input
+                  type="radio"
+                  name="home"
+                  checked={name === packs.home}
+                  onChange={() => onPickHome(name)}
+                  className="size-3.5 flex-none accent-[#cfa95f]"
+                />
+                <span className="min-w-0 flex-1 truncate">{name}</span>
+                {name === packs.home && (
+                  <span className="card-chip-home inline-flex h-[22px] items-center gap-1 rounded-[11px] border px-2 leading-none">
+                    <Crown />
+                    대표
+                  </span>
+                )}
+              </label>
+            ))}
+          </div>
+          {packs.why && <p className="mx-2 mt-1.5 text-xs leading-[18px] text-faint">{HOME_WHY[packs.why]}</p>}
+        </section>
+      )}
 
       <section className="border-b border-line p-4">
         <h3 className="mb-3 text-[13px] font-semibold">태그</h3>
         {groups.length === 0 &&
-          (doc.status === 'analyzing' ? (
+          (doc.status === 'analyzing' && !doc.unsaved ? (
             <p className="mb-3 text-xs text-accent-text">분석 중</p>
           ) : (
             <p className="mb-3 text-xs leading-relaxed text-sub">
@@ -115,7 +220,9 @@ export function InfoPanel({ doc, related, onSelect, onRemoveTag, onAddTags, clas
       <section className="p-4">
         <h3 className="mb-2 text-[13px] font-semibold">관련 문서</h3>
         {related.length === 0 ? (
-          <p className="text-xs leading-relaxed text-sub">태그가 겹치는 문서가 없습니다.</p>
+          <p className="text-xs leading-relaxed text-sub">
+            {doc.status === 'analyzing' && !doc.unsaved ? '태그가 붙으면 여기에 나타납니다.' : '태그가 겹치는 문서가 없습니다.'}
+          </p>
         ) : (
           <ul>
             {related.map(({ doc: other, shared }) => (

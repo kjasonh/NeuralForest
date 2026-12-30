@@ -1,27 +1,27 @@
-import { PanelLeft, PanelRight, Plus } from 'lucide-react'
+import { PanelLeft, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { AccountMenu } from '@/components/AccountMenu'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import type { Theme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 
-export type View = 'docs' | 'graph'
+export type View = 'packs' | 'graph'
 
 interface Props {
   view: View
   onViewChange: (view: View) => void
   leftOpen: boolean
-  rightOpen: boolean
-  /** 문서가 없으면 오른쪽 패널도 없습니다. */
-  hasRightPanel: boolean
   onToggleLeft: () => void
-  onToggleRight: () => void
   onAdd: () => void
   theme: Theme
   onToggleTheme: () => void
+  /** 로그인한 사람의 이메일. 샘플을 보고 있으면 null입니다. */
+  email: string | null
+  onLogout: () => void
 }
 
 const VIEWS: { id: View; label: string }[] = [
-  { id: 'docs', label: '문서' },
+  { id: 'packs', label: '카드팩' },
   { id: 'graph', label: '그래프' },
 ]
 
@@ -29,13 +29,12 @@ export function TopBar({
   view,
   onViewChange,
   leftOpen,
-  rightOpen,
-  hasRightPanel,
   onToggleLeft,
-  onToggleRight,
   onAdd,
   theme,
   onToggleTheme,
+  email,
+  onLogout,
 }: Props) {
   const iconButton =
     'size-8 rounded-md border-transparent bg-transparent text-sub hover:bg-hover hover:text-text'
@@ -71,10 +70,12 @@ export function TopBar({
       </div>
 
       <div className="ml-auto flex items-center gap-3">
-        <p className="hidden text-xs text-sub min-[1100px]:block">
-          <strong className="mr-1.5 font-semibold text-accent-text">개발용</strong>
-          저장되지 않으며, 새로고침하면 사라집니다
-        </p>
+        {email === null && (
+          <p className="hidden text-xs text-sub min-[1100px]:block">
+            <strong className="mr-1.5 font-semibold text-accent-text">개발용</strong>
+            저장되지 않으며, 새로고침하면 사라집니다
+          </p>
+        )}
         <ThemeToggle theme={theme} onToggle={onToggleTheme} />
         <Button
           onClick={onAdd}
@@ -83,17 +84,7 @@ export function TopBar({
           <Plus aria-hidden />
           문서 넣기
         </Button>
-        {hasRightPanel && (
-          <Button
-            variant="ghost"
-            className={iconButton}
-            onClick={onToggleRight}
-            aria-label={rightOpen ? '오른쪽 패널 접기' : '오른쪽 패널 펼치기'}
-            aria-expanded={rightOpen}
-          >
-            <PanelRight aria-hidden />
-          </Button>
-        )}
+        {email !== null && <AccountMenu email={email} onLogout={onLogout} />}
       </div>
     </header>
   )

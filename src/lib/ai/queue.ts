@@ -10,7 +10,7 @@ const STOPS = ['daily_limit', 'ip_limit', 'region', 'denied'] as const satisfies
 export type StopReason = (typeof STOPS)[number]
 const isStop = (failure: Failure): failure is StopReason => STOPS.some((stop) => stop === failure)
 
-export type Attempt = { tags: string[] } | { failed: true } | { stop: StopReason }
+export type Attempt = { tags: string[]; summary?: string | null } | { failed: true } | { stop: StopReason }
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 

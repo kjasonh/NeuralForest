@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type Ref,
+} from 'react'
 import ForceGraph2D, { type ForceGraphMethods } from 'react-force-graph-2d'
 import type { DocLink } from '@/lib/documents/types'
 import { nextNodeId } from '@/lib/graph/navigate'
@@ -33,6 +43,7 @@ interface Palette {
   text: string
   sub: string
   bg: string
+  tie: string
 }
 
 function readPalette(): Palette {
@@ -49,15 +60,40 @@ function readPalette(): Palette {
     text: read('--text'),
     sub: read('--sub'),
     bg: read('--bg'),
+    tie: read('--tie'),
   }
 }
 
 const FONT = "'IBM Plex Sans KR', system-ui, sans-serif"
 const MAX_FIT_ZOOM = 1.6
 const MAX_LABEL = 24
+/** 이보다 많은 이름을 적을 때만 겹치는 이름을 뺍니다. */
+const MAX_FREE_LABELS = 12
 const shorten = (title: string) => (title.length > MAX_LABEL ? `${title.slice(0, MAX_LABEL)}…` : title)
-const radiusOf = (degree: number) => 5 + degree * 1.8
+/** 점의 반지름과 선의 굵기 (디자인 명세서 8장) */
+const radiusOf = (degree: number) => (13 + Math.min(degree, 7) * 2.2) / 2
+const widthOf = (shared: number) => 1.2 + (shared - 1) * 2.4
+const FADE_MS = 180
+/** 0~1의 투명도를 색 뒤에 붙일 두 자리로 바꿉니다. */
+const alpha = (value: number) =>
+  Math.round(Math.min(1, Math.max(0, value)) * 255)
+    .toString(16)
+    .padStart(2, '0')
+const mix = (a: number, b: number, k: number) => a + (b - a) * k
 const endId = (end: string | GNode) => (typeof end === 'object' ? end.id : end)
+
+/** 무엇을 중심으로 보여 주는지. peeking이면 마우스나 키보드로 고른 문서입니다. */
+interface Focus {
+  id?: string
+  peeking: boolean
+}
+
+export interface GraphCanvasHandle {
+  /** 점의 화면 자리와 반지름 */
+  locate: (id: string) => { x: number; y: number; radius: number } | null
+  /** 그래프에 초점을 두고 그 점을 고릅니다. */
+  focus: (id: string) => void
+}
 
 export interface ZoomRequest {
   type: 'in' | 'out' | 'fit'
@@ -65,6 +101,7 @@ export interface ZoomRequest {
 }
 
 interface Props {
+  ref?: Ref<GraphCanvasHandle>
   nodes: GraphNode[]
   links: DocLink[]
   theme: Theme
@@ -73,6 +110,12 @@ interface Props {
   showAllLabels?: boolean
   /** 점을 누르거나 키보드로 골라 Enter를 눌렀을 때 */
   onOpen?: (id: string) => void
+  /** 마우스를 올렸거나 키보드로 고른 문서. 이 문서의 연결을 먼저 보여 줍니다. (GR-02) */
+  peekId?: string | null
+  onPeek?: (id: string | null) => void
+  /** 카드가 떠 있어 이름을 적지 않을 점 */
+  poppedId?: string | null
+  onMove?: () => void
   /** 시작 화면 장식용: 움직이거나 눌러지지 않고, 이름표도 없습니다. */
   decorative?: boolean
   fitPadding?: number
@@ -81,6 +124,7 @@ interface Props {
 }
 
 export function GraphCanvas({
+  ref,
   nodes: graphNodes,
   links,
   theme,
@@ -88,6 +132,10 @@ export function GraphCanvas({
   matchedIds = null,
   showAllLabels = false,
   onOpen,
+  peekId = null,
+  onPeek,
+  poppedId = null,
+  onMove,
   decorative = false,
   fitPadding = 80,
   zoomRequest = null,
@@ -100,7 +148,6 @@ export function GraphCanvas({
   const optionId = useId()
   // 키보드로 고른 점. 그래프에 키보드 초점이 있을 때만 표시합니다.
   const [focusId, setFocusId] = useState<string | null>(null)
-  const [hoverId, setHoverId] = useState<string | null>(null)
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- 테마가 바뀔 때 CSS 변수를 다시 읽습니다.
   const palette = useMemo(readPalette, [theme])
@@ -123,14 +170,52 @@ export function GraphCanvas({
     return { nodes, links: edges }
   }, [graphNodes, links])
 
-  const relatedIds = useMemo(() => {
-    const set = new Set<string>()
+  // 고른 문서가 바뀌면 0.18초 동안 앞 모습에서 넘어갑니다.
+  const [focus, setFocus] = useState<{ from: Focus; to: Focus; k: number }>(() => {
+    const to = { id: peekId ?? currentId, peeking: peekId !== null }
+    return { from: to, to, k: 1 }
+  })
+  if (focus.to.id !== (peekId ?? currentId) || focus.to.peeking !== (peekId !== null)) {
+    setFocus({ from: focus.to, to: { id: peekId ?? currentId, peeking: peekId !== null }, k: 0 })
+  }
+  const { to } = focus
+  useEffect(() => {
+    if (decorative) return
+    const start = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? -FADE_MS : performance.now()
+    let frame = requestAnimationFrame(function step(now) {
+      const k = Math.min(1, Math.max(0, (now - start) / FADE_MS))
+      setFocus((f) => (f.to === to ? { ...f, k } : f))
+      if (k < 1) frame = requestAnimationFrame(step)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [to, decorative])
+
+  const neighbors = useMemo(() => {
+    const map = new Map<string, Set<string>>()
+    const add = (a: string, b: string) => map.set(a, (map.get(a) ?? new Set()).add(b))
     for (const link of links) {
-      if (link.source === currentId) set.add(link.target)
-      if (link.target === currentId) set.add(link.source)
+      add(link.source, link.target)
+      add(link.target, link.source)
     }
-    return set
-  }, [links, currentId])
+    return map
+  }, [links])
+  const relatedIds = useMemo(() => neighbors.get(to.id ?? '') ?? new Set<string>(), [neighbors, to])
+
+  const nodeAlpha = useCallback(
+    (id: string, { id: center, peeking }: Focus) => {
+      if (peeking) return id === center || neighbors.get(center!)?.has(id) ? 1 : 0.3
+      return matchedIds && !matchedIds.has(id) ? 0.28 : 1
+    },
+    [matchedIds, neighbors],
+  )
+  const linkLook = useCallback(
+    (a: string, b: string, { id: center, peeking }: Focus) => {
+      const mine = a === center || b === center
+      if (matchedIds && !peeking) return { alpha: matchedIds.has(a) && matchedIds.has(b) ? 0.9 : 0.1, mine: false }
+      return { alpha: mine ? 0.95 : peeking ? 0.14 : 0.5, mine }
+    },
+    [matchedIds],
+  )
 
   useEffect(() => {
     const element = wrapperRef.current
@@ -177,8 +262,26 @@ export function GraphCanvas({
     graph.zoom(clamped, 200)
   }, [zoomRequest, fit])
 
+  useImperativeHandle(
+    ref,
+    () => ({
+      locate(id) {
+        const graph = graphRef.current
+        const node = data.nodes.find((n) => n.id === id)
+        if (!graph || !node) return null
+        return { ...graph.graph2ScreenCoords(node.fx, node.fy), radius: radiusOf(node.degree) * graph.zoom() }
+      },
+      focus(id) {
+        wrapperRef.current?.focus({ preventScroll: true })
+        setFocusId(id)
+      },
+    }),
+    [data],
+  )
+
   const focusNode = (id: string) => {
     setFocusId(id)
+    onPeek?.(id)
     // 고른 점이 화면 밖에 있으면 가운데로 옮깁니다.
     const graph = graphRef.current
     const node = graphNodes.find((n) => n.id === id)
@@ -207,17 +310,19 @@ export function GraphCanvas({
       const x = node.x ?? 0
       const y = node.y ?? 0
       const r = radiusOf(node.degree)
-      const isCurrent = node.id === currentId
+      const isCurrent = node.id === to.id
       const isRelated = relatedIds.has(node.id)
-      const dimmed = matchedIds !== null && !matchedIds.has(node.id)
+      const opacity = decorative ? 1 : mix(nodeAlpha(node.id, focus.from), nodeAlpha(node.id, to), focus.k)
+      const searching = matchedIds !== null && !to.peeking
 
       let color = palette.node
       if (decorative) color = node.tone ? palette[node.tone] : palette.node
+      else if (searching) color = matchedIds.has(node.id) ? palette.rose : palette.node
       else if (isCurrent) color = palette.rose
       else if (isRelated) color = palette.related
 
-      ctx.globalAlpha = dimmed ? 0.2 : 1
-      if (isCurrent && !decorative) {
+      ctx.globalAlpha = opacity
+      if (isCurrent && !decorative && !searching) {
         ctx.beginPath()
         ctx.arc(x, y, r + 5, 0, Math.PI * 2)
         ctx.fillStyle = palette.rose + '40'
@@ -238,25 +343,53 @@ export function GraphCanvas({
         ctx.stroke()
       }
 
-      const showLabel =
-        !decorative && (showAllLabels || isCurrent || isRelated || isFocused || hoverId === node.id)
-      if (showLabel) {
-        ctx.font = `${isCurrent ? 600 : 400} ${12 / scale}px ${FONT}`
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'top'
+      ctx.globalAlpha = 1
+    },
+    [focus, to, nodeAlpha, relatedIds, matchedIds, palette, decorative, focusId],
+  )
+
+  /** 이름은 점을 모두 그린 뒤에 적습니다. 많으면 고른 문서와 연결이 많은 문서부터 적고, 겹치는 이름은 뺍니다. */
+  const drawLabels = useCallback(
+    (ctx: CanvasRenderingContext2D, scale: number) => {
+      if (decorative) return
+      const searching = matchedIds !== null && !to.peeking
+      const rank = (n: GNode) => (n.id === focusId ? 2 : n.id === to.id ? 1 : 0)
+      const named = data.nodes
+        .filter(
+          ({ id }) =>
+            id !== poppedId &&
+            (showAllLabels || id === focusId || (searching ? matchedIds.has(id) : id === to.id || relatedIds.has(id))),
+        )
+        .sort((a, b) => rank(b) - rank(a) || b.degree - a.degree)
+      const crowded = named.length > MAX_FREE_LABELS && !showAllLabels
+      const taken: { left: number; right: number; top: number }[] = []
+      const height = 15 / scale
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'top'
+      ctx.lineJoin = 'round'
+      for (const node of named) {
+        const isCurrent = node.id === to.id
+        const isFocused = node.id === focusId
         const label = shorten(node.title)
-        const top = y + r + (isFocused ? 9 : 5) / scale
+        const top = node.fy + radiusOf(node.degree) + (isFocused ? 9 : 5) / scale
+        ctx.font = `${isCurrent ? 600 : 400} ${12 / scale}px ${FONT}`
+        if (crowded) {
+          const half = ctx.measureText(label).width / 2 + 3 / scale
+          const box = { left: node.fx - half, right: node.fx + half, top }
+          if (taken.some((t) => box.left < t.right && box.right > t.left && Math.abs(box.top - t.top) < height)) continue
+          taken.push(box)
+        }
+        ctx.globalAlpha = mix(nodeAlpha(node.id, focus.from), nodeAlpha(node.id, to), focus.k)
         // 선 위에서도 읽히도록 글자 둘레를 바탕색으로 두릅니다.
         ctx.strokeStyle = palette.bg
         ctx.lineWidth = 4 / scale
-        ctx.lineJoin = 'round'
-        ctx.strokeText(label, x, top)
+        ctx.strokeText(label, node.fx, top)
         ctx.fillStyle = isCurrent || isFocused ? palette.text : palette.sub
-        ctx.fillText(label, x, top)
+        ctx.fillText(label, node.fx, top)
       }
       ctx.globalAlpha = 1
     },
-    [currentId, relatedIds, matchedIds, palette, decorative, showAllLabels, hoverId, focusId],
+    [data, focus, to, nodeAlpha, relatedIds, matchedIds, palette, decorative, showAllLabels, poppedId, focusId],
   )
 
   const paintPointerArea = useCallback((node: GNode, color: string, ctx: CanvasRenderingContext2D, scale: number) => {
@@ -271,26 +404,18 @@ export function GraphCanvas({
       const a = endId(link.source)
       const b = endId(link.target)
       if (decorative) return palette.mauve + '66'
-      if (matchedIds && !(matchedIds.has(a) && matchedIds.has(b))) return palette.mauve + '22'
-      if (a === currentId || b === currentId) return palette.rose + 'e6'
-      return palette.mauve + '88'
+      const next = linkLook(a, b, to)
+      return (next.mine ? palette.tie : palette.mauve) + alpha(mix(linkLook(a, b, focus.from).alpha, next.alpha, focus.k))
     },
-    [palette, decorative, matchedIds, currentId],
+    [palette, decorative, linkLook, focus, to],
   )
 
-  const linkWidth = useCallback(
-    (link: GLink) => {
-      const touchesCurrent = endId(link.source) === currentId || endId(link.target) === currentId
-      return (touchesCurrent ? 1.4 : 1) + (link.weight - 1) * 2.2
-    },
-    [currentId],
-  )
 
   return (
     <div
       ref={wrapperRef}
       className="absolute inset-0 focus-visible:-outline-offset-2"
-      style={{ pointerEvents: decorative ? 'none' : undefined, cursor: hoverId !== null ? 'pointer' : 'grab' }}
+      style={{ pointerEvents: decorative ? 'none' : undefined, cursor: peekId !== null ? 'pointer' : 'grab' }}
       {...(decorative
         ? { 'aria-hidden': true }
         : {
@@ -300,9 +425,16 @@ export function GraphCanvas({
             'aria-activedescendant': focusId !== null ? `${optionId}-${focusId}` : undefined,
             onKeyDown: handleKeyDown,
             onFocus: (event) => {
-              if (event.currentTarget.matches(':focus-visible')) setFocusId(currentId ?? graphNodes[0]?.id ?? null)
+              const first = currentId ?? graphNodes[0]?.id
+              if (!event.currentTarget.matches(':focus-visible') || first === undefined) return
+              setFocusId(first)
+              onPeek?.(first)
             },
-            onBlur: () => setFocusId(null),
+            onBlur: () => {
+              setFocusId(null)
+              onPeek?.(null)
+            },
+            onPointerLeave: () => onPeek?.(null),
           })}
     >
       {!decorative &&
@@ -334,13 +466,15 @@ export function GraphCanvas({
           nodeRelSize={1}
           nodeCanvasObjectMode={() => 'replace'}
           nodeCanvasObject={drawNode}
+          onRenderFramePost={drawLabels}
           nodePointerAreaPaint={paintPointerArea}
           nodeLabel={() => ''}
           linkColor={linkColor}
-          linkWidth={linkWidth}
-          onNodeHover={(node) => setHoverId(node ? node.id : null)}
+          linkWidth={(link) => widthOf(link.weight)}
+          onNodeHover={(node) => onPeek?.(node ? node.id : null)}
           onNodeClick={(node) => onOpen?.(node.id)}
           onZoom={({ k }) => {
+            onMove?.()
             if (fitZoom.current) onZoomChange?.(Math.round((k / fitZoom.current) * 100))
           }}
         />

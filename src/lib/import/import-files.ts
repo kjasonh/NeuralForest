@@ -1,16 +1,14 @@
 import type { Attempt, StopReason } from '@/lib/ai/queue'
 import { buildRequest } from '@/lib/ai/queue'
 import type { TagRequest } from '@/lib/ai/contract'
-import { getTagCounts, isScanned } from '@/lib/documents/rules'
-import type { DocumentStore } from '@/lib/documents/store'
-import type { Doc } from '@/lib/documents/types'
+import { excerptOf, getTagCounts, isScanned } from '@/lib/documents/rules'
+import { SaveError, type DocumentStore, type SaveFailure, type SaveInput } from '@/lib/documents/store'
+import { firstSentence } from '@/lib/documents/summary'
+import type { Doc, ImportMode } from '@/lib/documents/types'
 import { titleOf, typeOf, type ScreenedFiles } from './files'
 import { openFile, sha256, UnreadableFileError } from './read'
 import { MAX_AUTO_TAGS, matchRuleTags } from './rule-tags'
 import type { ImportResult } from './summary'
-
-/** ai는 넣은 뒤 AI에 보내고, rule은 브라우저 안에서 간이 태그만 붙입니다. */
-export type ImportMode = 'ai' | 'rule'
 
 interface Progress {
   /** 문서가 새로 보이거나 바뀌었을 때 */
@@ -19,82 +17,178 @@ interface Progress {
   onFileDone(): void
 }
 
-export interface Imported extends ImportResult {
+/** 문서 하나를 저장하는 데 필요한 것. 실패하면 그대로 다시 시도합니다. */
+export interface SaveJob extends SaveInput {
+  docId: string
+  title: string
+}
+
+interface Tagging {
   /** 간이 태그 규칙을 쓴 문서 */
   ruleIds: string[]
   /** AI에 보낼 문서. 아직 "분석 중"입니다. */
   aiIds: string[]
+  /** 저장은 됐지만 태그를 저장하지 못한 문서 수. 다음에 열 때 이어서 합니다. */
+  interrupted: number
 }
+
+export type Saved = Pick<ImportResult, 'added' | 'duplicates'> & Tagging & { unsaved: UnsavedJob[] }
+export type UnsavedJob = SaveJob & { reason: SaveFailure }
+export type Imported = ImportResult & Saved
 
 /** 같은 묶음 안에서도 앞에 넣은 문서와 비교되도록 하나씩 넣습니다. 한 파일이 실패해도 나머지는 계속합니다. */
 export async function importFiles(
   store: DocumentStore,
   { accepted, excluded }: ScreenedFiles,
   mode: ImportMode,
-  { onChange, onFileDone }: Progress,
+  progress: Progress,
 ): Promise<Imported> {
-  const result: Imported = { added: 0, duplicates: 0, excluded, unreadable: [], ruleIds: [], aiIds: [] }
+  const result: Imported = {
+    added: 0,
+    duplicates: 0,
+    excluded,
+    unreadable: [],
+    unsaved: [],
+    ruleIds: [],
+    aiIds: [],
+    interrupted: 0,
+  }
   const startedAt = Date.now()
 
   for (const [index, file] of accepted.entries()) {
-    let waitsForAi = false
     try {
       const bytes = await file.arrayBuffer().catch(() => {
         throw new UnreadableFileError('broken')
       })
       const hash = await sha256(bytes)
-      if ((await store.list()).some((d) => d.hash === hash)) {
+      // 저장하다 만 문서를 다시 넣으면 그 자리에 이어서 저장합니다.
+      const same = (await store.list()).find((d) => d.hash === hash)
+      if (same && !same.unsaved) {
         result.duplicates++
+        progress.onFileDone()
         continue
       }
       const opened = await openFile(file.name, bytes)
-      const id = `doc-${crypto.randomUUID()}`
-      const title = titleOf(file.name)
       const mime = typeOf(file.name) === 'pdf' ? 'application/pdf' : 'text/markdown'
       const doc: Doc = {
-        id,
-        title,
+        id: same?.id ?? crypto.randomUUID(),
+        title: titleOf(file.name),
         type: opened.type,
         file: URL.createObjectURL(file.slice(0, file.size, mime)),
         hash,
         // 함께 넣은 문서는 고른 순서대로 위에서부터 보입니다.
         addedAt: new Date(startedAt - index).toISOString(),
         status: 'analyzing',
-        tags: [],
+        tags: same?.tags ?? [],
         pages: opened.type === 'md' ? await opened.readPages() : [],
+        pageCount: opened.pageCount,
+        excerpt: '',
+        summary: '',
+        home: same?.home ?? null,
+        tierPick: same?.tierPick ?? null,
+        hasPreview: false,
       }
+      doc.excerpt = excerptOf(doc.type, doc.pages)
       // 글자를 다 뽑기 전에 목록에 보여, 바로 열어 읽을 수 있게 합니다. (IN-06)
       await store.add([doc])
-      result.added++
-      await onChange()
+      await progress.onChange()
 
-      const pages = opened.type === 'md' ? doc.pages : await opened.readPages()
-      if (isScanned(opened.type, pages)) {
-        await store.saveAnalysis(id, { pages, status: 'no_text' }, [])
-      } else if (mode === 'ai' && pages.some((page) => page.trim())) {
-        waitsForAi = true
-        await store.saveAnalysis(id, { pages, status: 'analyzing' }, [])
-        result.aiIds.push(id)
-      } else {
-        await finishWithRules(store, { ...doc, pages })
-        result.ruleIds.push(id)
+      const preview = await opened.readPreview()
+      if (preview) {
+        await store.showPreview(doc.id, preview)
+        await progress.onChange()
       }
-      await onChange()
+      const pages = opened.type === 'md' ? doc.pages : await opened.readPages()
+      await saveAndTag(store, { docId: doc.id, title: doc.title, file, pages, mode, preview }, result, progress)
     } catch (error) {
       if (!(error instanceof UnreadableFileError)) throw error
       result.unreadable.push({ name: file.name, reason: error.reason })
-    } finally {
-      if (!waitsForAi) onFileDone()
+      progress.onFileDone()
     }
   }
   return result
 }
 
+/** 저장하지 못한 문서를 다시 저장합니다. (ST-08) */
+export async function retrySaves(store: DocumentStore, jobs: SaveJob[], progress: Progress): Promise<Saved> {
+  const result: Saved = { added: 0, duplicates: 0, unsaved: [], ruleIds: [], aiIds: [], interrupted: 0 }
+  for (const job of jobs) await saveAndTag(store, job, result, progress)
+  return result
+}
+
+/** 저장한 뒤에만 태그를 붙입니다. AI에 보낼 문서는 aiIds에 모아 두고 나중에 보냅니다. */
+async function saveAndTag(store: DocumentStore, job: SaveJob, result: Saved, { onChange, onFileDone }: Progress) {
+  let docId: string
+  try {
+    docId = await store.persist(job.docId, job)
+  } catch (error) {
+    if (!(error instanceof SaveError)) throw error
+    if (error.reason === 'duplicate') result.duplicates++
+    else result.unsaved.push({ ...job, reason: error.reason })
+    await onChange()
+    onFileDone()
+    return
+  }
+  result.added++
+  const doc = (await store.list()).find((d) => d.id === docId)!
+  const { pages, mode } = job
+  if (mode === 'ai' && !isScanned(doc.type, pages) && pages.some((page) => page.trim())) {
+    await store.saveAnalysis(docId, { pages, status: 'analyzing', summary: '' }, [])
+    result.aiIds.push(docId)
+    await onChange()
+    return
+  }
+  try {
+    if (await finishWithoutAi(store, { ...doc, pages })) result.ruleIds.push(docId)
+  } catch {
+    result.interrupted++
+  }
+  await onChange()
+  onFileDone()
+}
+
+/** 스캔 문서는 태그 없이, 나머지는 간이 태그로 끝냅니다. 간이 태그 규칙을 썼으면 true입니다. */
+async function finishWithoutAi(store: DocumentStore, doc: Doc): Promise<boolean> {
+  if (isScanned(doc.type, doc.pages)) {
+    await store.saveAnalysis(doc.id, { pages: doc.pages, status: 'no_text', summary: firstSentence([], 'no_text') }, [])
+    return false
+  }
+  await finishWithRules(store, doc)
+  return true
+}
+
+/**
+ * 분석 중에 창을 닫은 문서를 이어서 합니다. (개발 계획 5장 3번)
+ * "AI 없이 넣기"로 넣은 문서는 여기서 간이 태그로 끝내고, AI를 고른 문서의 번호만 돌려줍니다.
+ */
+export async function resumeAnalysis(store: DocumentStore, { onChange, onFileDone }: Progress) {
+  const result: Tagging = { ruleIds: [], aiIds: [], interrupted: 0 }
+  for (const { id } of unfinished(await store.list())) {
+    try {
+      const pages = await store.loadPages(id)
+      const doc = (await store.list()).find((d) => d.id === id)
+      if (doc?.mode === 'ai' && !isScanned(doc.type, pages) && pages.some((page) => page.trim())) {
+        result.aiIds.push(id)
+        continue
+      }
+      if (doc && (await finishWithoutAi(store, { ...doc, pages }))) result.ruleIds.push(id)
+    } catch {
+      result.interrupted++
+    }
+    await onChange()
+    onFileDone()
+  }
+  return result
+}
+
+/** 저장은 됐지만 분석이 끝나지 않은 문서 */
+export const unfinished = (docs: Doc[]) => docs.filter((d) => d.status === 'analyzing' && !d.unsaved)
+
 async function finishWithRules(store: DocumentStore, { id, title, pages }: Pick<Doc, 'id' | 'title' | 'pages'>) {
   const names = matchRuleTags(title, pages, await knownTags(store))
   await store.saveAnalysis(
     id,
-    { pages, status: 'done' },
+    { pages, status: 'done', summary: firstSentence(pages, 'done', title) },
     names.map((name) => ({ name, source: 'rule' })),
   )
 }
@@ -105,6 +199,7 @@ export interface AiResult {
   /** AI를 멈춘 이유. 남은 문서는 모두 간이 태그로 바꿨습니다. */
   stop: StopReason | null
   ruleIds: string[]
+  interrupted: number
 }
 
 /** 문서를 하나씩 AI에 보내고, 안 되면 간이 태그를 붙입니다. (AI-07) */
@@ -114,24 +209,28 @@ export async function analyzeWithAi(
   docIds: string[],
   { onChange, onFileDone }: Progress,
 ): Promise<AiResult> {
-  const result: AiResult = { failed: 0, stop: null, ruleIds: [] }
+  const result: AiResult = { failed: 0, stop: null, ruleIds: [], interrupted: 0 }
   for (const id of docIds) {
     const doc = (await store.list()).find((d) => d.id === id)
     if (doc) {
       const attempt: Attempt = result.stop
         ? { stop: result.stop }
         : await tag(async () => buildRequest(doc.pages, await knownTags(store)))
-      if ('tags' in attempt) {
-        await store.saveAnalysis(
-          id,
-          { pages: doc.pages, status: 'done' },
-          attempt.tags.map((name) => ({ name, source: 'ai' })),
-        )
-      } else {
-        if ('stop' in attempt) result.stop = attempt.stop
-        else result.failed++
-        await finishWithRules(store, doc)
-        result.ruleIds.push(id)
+      try {
+        if ('tags' in attempt) {
+          await store.saveAnalysis(
+            id,
+            { pages: doc.pages, status: 'done', summary: attempt.summary ?? firstSentence(doc.pages, 'done', doc.title) },
+            attempt.tags.map((name) => ({ name, source: 'ai' })),
+          )
+        } else {
+          if ('stop' in attempt) result.stop = attempt.stop
+          await finishWithRules(store, doc)
+          if (!('stop' in attempt)) result.failed++
+          result.ruleIds.push(id)
+        }
+      } catch {
+        result.interrupted++
       }
       await onChange()
     }
