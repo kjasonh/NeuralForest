@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mayJoin } from './allowed'
 import type { Query } from './db'
 import { createLibrary, LIMITS, signIn, userEmail, type Library } from './library'
 
@@ -20,9 +21,28 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await query('delete from users')
-  myId = await signIn(query, 'google-1', 'me@example.com')
+  myId = (await signIn(query, 'google-1', 'me@example.com', true))!
   mine = createLibrary(query, myId)
-  theirs = createLibrary(query, await signIn(query, 'google-2', 'other@example.com'))
+  theirs = createLibrary(query, (await signIn(query, 'google-2', 'other@example.com', true))!)
+})
+
+describe('가입 (ST-10)', () => {
+  it('허용하지 않은 사람은 기록을 남기지 않고, 이미 가입한 사람은 목록에 없어도 들어온다', async () => {
+    expect(await signIn(query, 'google-3', 'stranger@example.com', false)).toBeNull()
+    expect(await query('select 1 from users where google_id = $1', ['google-3'])).toEqual([])
+    expect(await signIn(query, 'google-1', 'me@example.com', false)).toBe(myId)
+  })
+
+  it('목록은 대소문자와 빈칸을 가리지 않고, 비었거나 확인되지 않은 이메일이면 막는다', () => {
+    const check = (list: string | undefined, email = 'Me@Example.com', verified = true) => {
+      vi.stubEnv('ALLOWED_EMAILS', list)
+      return mayJoin(email, verified)
+    }
+    expect([check('a@b.c, me@example.com '), check('*')]).toEqual([true, true])
+    expect([check(undefined), check(''), check(','), check('example.com'), check('*@example.com')]).toEqual(Array(5).fill(false))
+    expect([check('me@example.com', '', true), check('', ''), check('me@example.com', undefined, false), check('*', undefined, false)]).toEqual(Array(4).fill(false))
+    vi.unstubAllEnvs()
+  })
 })
 
 const input = (n: number, pageCount = 1) => ({
@@ -63,7 +83,7 @@ describe('저장하고 불러오기 (ST-02)', () => {
   })
 
   it('다시 로그인해도 같은 사람이고, 바뀐 이메일을 따른다', async () => {
-    expect(await signIn(query, 'google-1', 'new@example.com')).toBe(myId)
+    expect(await signIn(query, 'google-1', 'new@example.com', false)).toBe(myId)
     expect(await userEmail(query, myId)).toBe('new@example.com')
   })
 

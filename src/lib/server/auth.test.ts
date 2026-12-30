@@ -75,11 +75,13 @@ describe('구글 로그인', () => {
   })
 
   it('확인된 계정이면 로그인한다', async () => {
-    expect(await finish({ id_token: await sign(), scope: SCOPE, refresh_token: 'r' })).toEqual({
-      googleId: 'google-1',
-      email: 'me@example.com',
-      refreshToken: 'r',
-    })
+    const login = async (claims?: Record<string, unknown>) =>
+      finish({ id_token: await sign(claims), scope: SCOPE, refresh_token: 'r' })
+    const me = { googleId: 'google-1', email: 'me@example.com', refreshToken: 'r' }
+    expect(await login({ email_verified: true })).toEqual({ ...me, emailVerified: true })
+    for (const claims of [{}, { email_verified: false }, { email_verified: 'true' }]) {
+      expect(await login(claims)).toEqual({ ...me, emailVerified: false })
+    }
   })
 
   it('프로필 사진은 구글의 https 주소만 받는다', async () => {

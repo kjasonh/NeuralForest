@@ -69,7 +69,7 @@ async function postToken(params: Record<string, string>): Promise<TokenResponse>
 }
 
 export type LoginResult =
-  | { googleId: string; email: string; picture?: string; refreshToken: string }
+  | { googleId: string; email: string; emailVerified: boolean; picture?: string; refreshToken: string }
   | { error: 'drive_denied' | 'failed' }
 
 /** 구글이 준 프로필 사진 주소만 받습니다. */
@@ -104,7 +104,13 @@ export async function finishLogin(
     if (payload.nonce !== attempt.nonce || !payload.sub || typeof payload.email !== 'string') return { error: 'failed' }
     // 동의 화면에서 드라이브만 끌 수 있습니다. 원본을 저장할 수 없으므로 다시 묻습니다.
     if (!token.scope?.split(' ').includes(DRIVE_SCOPE) || !token.refresh_token) return { error: 'drive_denied' }
-    return { googleId: payload.sub, email: payload.email, picture: pictureUrl(payload.picture), refreshToken: token.refresh_token }
+    return {
+      googleId: payload.sub,
+      email: payload.email,
+      emailVerified: payload.email_verified === true,
+      picture: pictureUrl(payload.picture),
+      refreshToken: token.refresh_token,
+    }
   } catch {
     return { error: 'failed' }
   }
