@@ -184,7 +184,7 @@ function Workspace() {
   }
 
   // Esc는 문서, 카드팩, 큰 팩의 순서로 닫습니다. 이름 바꾸기와 창은 각자 먼저 처리합니다.
-  const [deleting, setDeleting] = useState<'account' | { docId: string; title: string; original: boolean } | null>(null)
+  const [deleting, setDeleting] = useState<'account' | { docId: string; title: string; original: boolean; trash: boolean } | null>(null)
   const busy = pendingFiles !== null || store.topicRequest !== null || deleting !== null
   useEffect(() => {
     if (busy) return
@@ -333,6 +333,7 @@ function Workspace() {
                     docId: openLook.doc.id,
                     title: openLook.doc.title,
                     original: Boolean(openLook.doc.driveFileId),
+                    trash: false,
                   })
                 }
               />
@@ -392,7 +393,7 @@ function Workspace() {
         <ConfirmDialog
           title={`'${deleting.title}'을(를) 지울까요?`}
           confirmLabel="문서 지우기"
-          onConfirm={() => store.removeDocument(deleting.docId)}
+          onConfirm={() => store.removeDocument(deleting.docId, deleting.trash)}
           onClose={() => setDeleting(null)}
         >
           {store.email === null ? (
@@ -403,10 +404,20 @@ function Workspace() {
                 <b className="text-text">지워지는 것:</b> 서버에 저장한 글자, 태그, 한 줄 설명, 첫 쪽 그림. 되돌릴 수 없습니다.
               </p>
               {deleting.original && (
-                <p>
-                  <b className="text-text">휴지통으로 가는 것:</b> 내 구글 드라이브의 원본. 30일 안에는 드라이브에서 되살릴 수
-                  있습니다.
-                </p>
+                <>
+                  <p>
+                    <b className="text-text">{deleting.trash ? '휴지통으로 가는 것:' : '남는 것:'}</b> 내 구글 드라이브의 원본.
+                  </p>
+                  <label className="mt-1 flex cursor-pointer items-start gap-2 text-text">
+                    <input
+                      type="checkbox"
+                      checked={deleting.trash}
+                      onChange={(event) => setDeleting({ ...deleting, trash: event.target.checked })}
+                      className="mt-[3px] size-4 shrink-0 accent-rose"
+                    />
+                    드라이브의 원본도 휴지통으로 옮기기 (30일 안에는 되살릴 수 있습니다)
+                  </label>
+                </>
               )}
             </>
           )}

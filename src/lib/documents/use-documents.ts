@@ -341,11 +341,11 @@ export function useDocuments() {
 
   /** 지우지 못했으면 false입니다. */
   const removeDocument = useCallback(
-    async (docId: string) => {
+    async (docId: string, trashOriginal: boolean) => {
       const title = docs.find((d) => d.id === docId)?.title ?? ''
       let originalTrashed: boolean
       try {
-        originalTrashed = (await store.remove(docId)).originalTrashed
+        originalTrashed = (await store.remove(docId, trashOriginal)).originalTrashed
       } catch {
         return false
       }
