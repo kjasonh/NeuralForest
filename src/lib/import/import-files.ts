@@ -273,7 +273,7 @@ export interface AiResult {
 }
 
 /**
- * 문서를 몇 개씩 묶어 AI에 보냅니다. 묶음이 막히면 한 번 더, 빠진 문서는 하나씩 한 번 더 보내고, 그래도 안 되면 간이 태그를 붙입니다.
+ * 문서를 몇 개씩 묶어 AI에 보냅니다. 묶음이 막히면 두 번까지 더, 빠진 문서는 하나씩 한 번 더 보내고, 그래도 안 되면 간이 태그를 붙입니다.
  * 한 문서 때문에 묶음 전체가 막혀도 나머지는 태그를 받습니다. (AI-07)
  */
 export async function analyzeWithAi(
@@ -317,8 +317,8 @@ export async function analyzeWithAi(
     for (let gone = docs.length; gone < ids.length; gone++) onFileDone()
     if (docs.length === 0) continue
     let missing = await send(docs)
-    // 제미나이가 잠깐 바쁠 때가 많아, 모두 빠졌으면 묶음째로 한 번 더 보냅니다.
-    if (missing.length === docs.length) missing = await send(missing)
+    // 제미나이가 잠깐 바쁠 때가 많아, 모두 빠졌으면 묶음째로 두 번까지 더 보냅니다.
+    for (let again = 0; again < 2 && missing.length === docs.length; again++) missing = await send(missing)
     for (const doc of missing) {
       if (docs.length > 1 && (await send([doc])).length === 0) continue
       if (!result.stop) result.failed++

@@ -2,9 +2,11 @@ import type { Answer, Failure } from './client'
 import { MAX_KNOWN_TAGS, MAX_TAG_LENGTH, MAX_TEXT, type TagRequest, type TagResults } from './contract'
 import { chooseText } from './excerpt'
 
-/** 보내는 간격. 분당 한도(15회)보다 느린 1분 10회입니다. (AI-04) */
-export const SEND_INTERVAL = 6_000
-const MINUTE_LIMIT_WAIT = 60_000
+/** 어느 1분을 잘라 보아도 이만큼만 보냅니다. 모두 함께 쓰는 무료 한도(15회)보다 적게 잡았습니다. (AI-04) */
+const SENDS_PER_MINUTE = 10
+const MINUTE = 60_000
+/** 제미나이가 바빠서 답하지 못했을 때 쉬는 시간. 바로 다시 보내면 또 막히기 쉽습니다. */
+const BUSY_WAIT = 2_000
 
 /** 남은 문서도 보내 봐야 막히는 실패입니다. */
 const STOPS = ['daily_limit', 'ip_limit', 'region', 'denied'] as const satisfies Failure[]
@@ -23,25 +25,27 @@ export function buildRequest(docs: string[][], knownTags: string[]): TagRequest 
   }
 }
 
-/** 한 번에 하나씩, 간격을 지켜 보내는 함수를 만듭니다. 여러 묶음이 같은 함수를 함께 써야 간격이 지켜집니다. */
+/** 한 번에 하나씩, 1분에 보내는 횟수를 세며 보내는 함수를 만듭니다. 여러 묶음이 같은 함수를 함께 써야 횟수가 맞습니다. */
 export function createTagger(send: (request: TagRequest) => Promise<Answer>) {
-  let nextAt = 0
+  /** 최근에 보낸 시각. 오래된 것이 앞에 옵니다. */
+  let sentAt: number[] = []
+  let restUntil = 0
 
-  const sendSpaced = async (makeRequest: () => Promise<TagRequest>) => {
-    const delay = nextAt - Date.now()
+  const sendCounted = async (makeRequest: () => Promise<TagRequest>) => {
+    const full = sentAt.length >= SENDS_PER_MINUTE
+    const delay = Math.max(restUntil, full ? sentAt[0] + MINUTE : 0) - Date.now()
     if (delay > 0) await wait(delay)
-    nextAt = Date.now() + SEND_INTERVAL
+    sentAt = [...sentAt, Date.now()].slice(-SENDS_PER_MINUTE)
     // 기다리는 동안 바뀐 태그도 들어가도록, 보내기 직전에 만듭니다. (TG-05)
-    return send(await makeRequest())
+    const answer = await send(await makeRequest())
+    if ('failure' in answer) restUntil = Date.now() + (answer.failure === 'minute_limit' ? MINUTE : BUSY_WAIT)
+    return answer
   }
 
   /** 분당 한도에 걸리면 1분 뒤에 한 번만 더 보냅니다. 답이 없는 문서를 다시 보내는 일은 부르는 쪽이 합니다. */
   return async function tag(makeRequest: () => Promise<TagRequest>): Promise<Attempt> {
-    let answer = await sendSpaced(makeRequest)
-    if ('failure' in answer && answer.failure === 'minute_limit') {
-      nextAt = Date.now() + MINUTE_LIMIT_WAIT
-      answer = await sendSpaced(makeRequest)
-    }
+    let answer = await sendCounted(makeRequest)
+    if ('failure' in answer && answer.failure === 'minute_limit') answer = await sendCounted(makeRequest)
     if ('results' in answer) return answer
     return isStop(answer.failure) ? { stop: answer.failure } : { failed: true }
   }
