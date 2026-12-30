@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { GET as callback } from '@/app/api/auth/callback/google/route'
 import { GET as login } from '@/app/api/auth/login/route'
 import { POST as driveToken } from '@/app/api/drive/token/route'
-import { driveAccessToken, finishLogin } from './google'
+import { driveAccessToken, finishLogin, pickerSettings } from './google'
 import { seal, unseal } from './session'
 
 const client = { id: 'client-id', secret: 'client-secret' }
@@ -129,6 +129,14 @@ describe('드라이브 토큰', () => {
     const response = await driveToken(new NextRequest('https://app.example/api/drive/token', { method: 'POST' }))
     expect(response.status).toBe(401)
     expect(google).not.toHaveBeenCalled()
+  })
+
+  it('파일 선택 창의 키는 설정이 모두 있을 때만 준다 (IN-09)', () => {
+    vi.stubEnv('GOOGLE_PICKER_KEY', 'picker-key')
+    expect(pickerSettings('1234-abc.apps.googleusercontent.com')).toEqual({ key: 'picker-key', appId: '1234' })
+    expect(pickerSettings('client-id')).toBeNull()
+    vi.stubEnv('GOOGLE_PICKER_KEY', ' ')
+    expect(pickerSettings('1234-abc.apps.googleusercontent.com')).toBeNull()
   })
 
   it('권한이 취소됐으면 연결이 끊긴 것으로, 그 밖에는 일시적인 실패로 본다', async () => {

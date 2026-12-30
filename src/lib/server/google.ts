@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose'
 
 /*
- * 구글 로그인과 드라이브 권한입니다. 드라이브는 앱이 만든 파일만 다루는 drive.file만 씁니다. (ST-03)
+ * 구글 로그인과 드라이브 권한입니다. 드라이브는 앱이 만들었거나 사용자가 고른 파일만 다루는 drive.file만 씁니다. (ST-03)
  */
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file'
@@ -16,6 +16,16 @@ export function googleClient(): { id: string; secret: string } | null {
   const id = process.env.GOOGLE_CLIENT_ID?.trim()
   const secret = process.env.GOOGLE_CLIENT_SECRET?.trim()
   return id && secret ? { id, secret } : null
+}
+
+/**
+ * 파일 선택 창(Picker)을 띄우는 키입니다. 브라우저가 써야 하는 키라서, 구글에서 우리 주소와 Picker API로만
+ * 쓰도록 제한하고 로그인한 사람에게만 줍니다. appId는 클라이언트 번호 앞의 프로젝트 번호입니다. (IN-09)
+ */
+export function pickerSettings(clientId: string): { key: string; appId: string } | null {
+  const key = process.env.GOOGLE_PICKER_KEY?.trim()
+  const appId = /^\d+(?=-)/.exec(clientId)?.[0]
+  return key && appId ? { key, appId } : null
 }
 
 export const redirectUri = (origin: string) => `${origin}/api/auth/callback/google`

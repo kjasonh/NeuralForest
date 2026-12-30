@@ -1,5 +1,6 @@
-import { PanelLeft, Plus } from 'lucide-react'
+import { PanelLeft } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { AddMenu } from '@/components/AddMenu'
 import { AccountMenu } from '@/components/AccountMenu'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import type { Theme } from '@/lib/theme'
@@ -13,6 +14,8 @@ interface Props {
   leftOpen: boolean
   onToggleLeft: () => void
   onAdd: () => void
+  onAddFromDrive: (() => void) | null
+  openingDrive: boolean
   theme: Theme
   onToggleTheme: () => void
   /** 로그인한 사람의 이메일. 샘플을 보고 있으면 null입니다. */
@@ -34,6 +37,8 @@ export function TopBar({
   leftOpen,
   onToggleLeft,
   onAdd,
+  onAddFromDrive,
+  openingDrive,
   theme,
   onToggleTheme,
   email,
@@ -87,13 +92,7 @@ export function TopBar({
           </>
         )}
         <ThemeToggle theme={theme} onToggle={onToggleTheme} />
-        <Button
-          onClick={onAdd}
-          className="h-9 gap-1.5 rounded-md bg-rose px-4 text-[13px] font-semibold text-rose-ink hover:bg-pink"
-        >
-          <Plus aria-hidden />
-          문서 넣기
-        </Button>
+        <AddMenu onAdd={onAdd} onAddFromDrive={onAddFromDrive} opening={openingDrive} />
         {email !== null && <AccountMenu email={email} picture={picture} onLogout={onLogout} onDelete={onDeleteAccount} />}
       </div>
     </header>

@@ -83,3 +83,5 @@ alter table documents add column if not exists tier_override smallint check (tie
 -- 계정별 하루 본문 검색 수 (개발 계획 3-1)
 alter table users add column if not exists search_day date;
 alter table users add column if not exists search_calls integer not null default 0;
+-- 드라이브에서 고른 파일을 원본으로 연결했는지. 앱이 올린 것이 아니므로 앱에서 지우지 않습니다. (IN-09)
+alter table documents add column if not exists drive_linked boolean not null default false;

@@ -25,6 +25,43 @@ const MB = 1024 * 1024
 const quiet = { onChange: async () => {}, onFileDone: () => {} }
 const bytesOf = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer
 
+describe('여러 파일을 함께 읽기', () => {
+  const slow = (name: string, text: string, ms: number) => {
+    const file = new File([text], name)
+    file.arrayBuffer = async () => {
+      await new Promise((resolve) => setTimeout(resolve, ms))
+      return new TextEncoder().encode(text).buffer as ArrayBuffer
+    }
+    return file
+  }
+
+  it('늦게 읽힌 파일이 있어도 순서와 중복 판정은 고른 순서를 따른다', async () => {
+    const store = createMemoryStore(async () => [])
+    const files = [slow('처음.md', '같은 글', 60), slow('나중.md', '같은 글', 0), slow('끝.md', '다른 글', 5)]
+    const result = await importFiles(store, screenFiles(files), 'rule', quiet)
+    expect(result).toMatchObject({ added: 2, duplicates: 1 })
+    expect((await store.list()).map((d) => d.title)).toEqual(['처음', '끝'])
+  })
+
+  it('5개가 모이면 AI에 먼저 넘기고, 한 번에 3개까지만 읽는다', async () => {
+    let reading = 0
+    let most = 0
+    const files = Array.from({ length: 7 }, (_, i) => {
+      const file = slow(`${i}.md`, `글 ${i}`, 5)
+      const read = file.arrayBuffer
+      file.arrayBuffer = async () => {
+        most = Math.max(most, ++reading)
+        return read().finally(() => reading--)
+      }
+      return file
+    })
+    const ready: string[][] = []
+    const store = createMemoryStore(async () => [])
+    const { aiIds } = await importFiles(store, screenFiles(files), 'ai', { ...quiet, onAiReady: (ids) => void ready.push(ids) })
+    expect([ready.map((ids) => ids.length), aiIds.length, most]).toEqual([[5], 2, 3])
+  })
+})
+
 describe('파일 거르기', () => {
   it('PDF와 MD만 받고 대소문자를 가리지 않는다 (IN-01)', () => {
     const { accepted, excluded } = screenFiles(['a.pdf', 'b.MD', 'c.pptx', 'md', '.DS_Store'].map((n) => sized(n, 1)))
@@ -32,12 +69,12 @@ describe('파일 거르기', () => {
     expect(excluded.every((f) => f.reason === 'unsupported')).toBe(true)
   })
 
-  it('35개 중 1개가 20MB를 넘으면 30개를 넣고 5개를 뺀다 (IN-02)', () => {
-    const files = Array.from({ length: 35 }, (_, i) => sized(`${i}.pdf`, i === 3 ? 20 * MB + 1 : 20 * MB))
+  it('35개 중 1개가 100MB를 넘으면 30개를 넣고 5개를 뺀다 (IN-02)', () => {
+    const files = Array.from({ length: 35 }, (_, i) => sized(`${i}.pdf`, i === 3 ? 100 * MB + 1 : 100 * MB))
     const result = screenFiles(files)
     expect(result.accepted).toHaveLength(30)
     expect(summarizeImport({ added: 30, duplicates: 0, excluded: result.excluded, unreadable: [] }).message).toBe(
-      '새 문서 30개 추가, 20MB가 넘는 파일 1개 제외, 30개를 넘은 파일 4개 제외',
+      '새 문서 30개 추가, 100MB가 넘는 파일 1개 제외, 30개를 넘은 파일 4개 제외',
     )
   })
 

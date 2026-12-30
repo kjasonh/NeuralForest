@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server'
 import {
+  MAX_BATCH,
   MAX_KNOWN_TAGS,
   MAX_TAG_LENGTH,
   MAX_TEXT,
@@ -16,7 +17,7 @@ import { simulatedFailure } from '@/lib/server/simulate'
 
 export const maxDuration = 30
 
-// 1만 자와 태그 500개가 한글이어도 넉넉히 들어가는 크기입니다.
+// 4천 자 다섯 개와 태그 500개가 한글이어도 넉넉히 들어가는 크기입니다.
 const MAX_BODY_BYTES = 200_000
 
 const STATUS: Record<FailureReason, number> = { minute_limit: 429, daily_limit: 429, no_answer: 502, region: 403 }
@@ -30,11 +31,12 @@ function availabilityOf(request: NextRequest, user: CurrentUser | null): Availab
 
 function parseRequest(body: unknown): TagRequest | null {
   if (typeof body !== 'object' || body === null) return null
-  const { text, tags } = body as Record<string, unknown>
-  if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT) return null
+  const { texts, tags } = body as Record<string, unknown>
+  if (!Array.isArray(texts) || texts.length === 0 || texts.length > MAX_BATCH) return null
+  if (!texts.every((text) => typeof text === 'string' && text.trim() && text.length <= MAX_TEXT)) return null
   if (!Array.isArray(tags) || tags.length > MAX_KNOWN_TAGS) return null
   const valid = tags.every((tag) => typeof tag === 'string' && tag !== '' && [...tag].length <= MAX_TAG_LENGTH)
-  return valid ? { text, tags } : null
+  return valid ? { texts, tags } : null
 }
 
 /** 로그인을 확인할 수 없으면 로그인하지 않은 것으로 봅니다. */
@@ -63,5 +65,5 @@ export async function POST(request: NextRequest) {
   // Vercel 방화벽은 이유 없이 429만 돌려줍니다.
   if (simulated === 'ip_limit') return new Response(null, { status: 429 })
   const result = simulated ? { reason: simulated } : await requestTags(input, process.env.GEMINI_API_KEY!)
-  return 'tags' in result ? reply(result) : reply(result, STATUS[result.reason])
+  return 'results' in result ? reply(result) : reply(result, STATUS[result.reason])
 }

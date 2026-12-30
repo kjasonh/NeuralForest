@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { importFiles, resumeAnalysis, retrySaves } from '@/lib/import/import-files'
-import { DriveError, trashOriginal, uploadOriginal } from '@/lib/drive/client'
-import { screenFiles } from '@/lib/import/files'
+import { downloadOriginal, DriveError, trashOriginal, uploadOriginal } from '@/lib/drive/client'
+import { MAX_BYTES, screenFiles } from '@/lib/import/files'
+import { toDriveFile } from '@/lib/drive/picker'
 import { createRemoteStore, splitPages } from './remote-store'
 import type { Doc, Tag } from './types'
 
 vi.mock('@/lib/drive/client', async (original) => ({
   ...(await original<typeof import('@/lib/drive/client')>()),
   uploadOriginal: vi.fn(),
+  downloadOriginal: vi.fn(),
   trashOriginal: vi.fn(async () => {}),
 }))
 
@@ -131,6 +133,51 @@ describe('지우기 (ST-05)', () => {
     expect(await store.remove(b.id, true)).toEqual({ originalTrashed: false })
     expect(trashOriginal).toHaveBeenCalledTimes(1)
     expect(await store.list()).toEqual([])
+  })
+})
+
+describe('드라이브에서 넣기 (IN-09)', () => {
+  const picked = (n: number, size = 10) => ({ driveFileId: `picked-file-${n}`, name: `고른 문서 ${n}.md`, size })
+
+  it('올리지 않고 연결하며, 지울 때도 원본을 건드리지 않는다', async () => {
+    vi.mocked(downloadOriginal).mockResolvedValueOnce(new Blob([law]))
+    vi.mocked(uploadOriginal).mockClear()
+    vi.mocked(trashOriginal).mockClear()
+    const store = createRemoteStore()
+    expect(await importFiles(store, screenFiles([picked(1)]), 'rule', quiet)).toMatchObject({ added: 1, unsaved: [] })
+    expect(uploadOriginal).not.toHaveBeenCalled()
+    expect(sent('PUT', 'original')[0].body).toEqual({ driveFileId: 'picked-file-1', linked: true })
+    const [doc] = await store.list()
+    expect(doc).toMatchObject({ title: '고른 문서 1', driveLinked: true })
+    await store.remove(doc.id, true)
+    expect(trashOriginal).not.toHaveBeenCalled()
+  })
+
+  it('받지 못한 파일은 이유를 알리고 나머지는 넣는다', async () => {
+    vi.mocked(downloadOriginal)
+      .mockRejectedValueOnce(new DriveError('failed'))
+      .mockRejectedValueOnce(new DriveError('disconnected'))
+      .mockResolvedValueOnce(new Blob([new Uint8Array(MAX_BYTES + 1)]))
+      .mockResolvedValueOnce(new Blob([law]))
+    const files = screenFiles([picked(1), picked(2), picked(3, 0), picked(4)])
+    const result = await importFiles(createRemoteStore(), files, 'rule', quiet)
+    expect(result.unreadable.map((f) => f.reason)).toEqual(['drive', 'disconnected'])
+    expect(result.excluded).toEqual([{ name: '고른 문서 3.md', reason: 'too_large' }])
+    expect(result.added).toBe(1)
+  })
+
+  it('이미 연결한 파일은 30개에 넣지 않고 건너뛴다', () => {
+    const files = Array.from({ length: 32 }, (_, n) => picked(n))
+    const { accepted, excluded } = screenFiles(files, new Set(['picked-file-0', 'picked-file-1']))
+    expect(accepted).toHaveLength(30)
+    expect(excluded.map((f) => f.reason)).toEqual(['duplicate', 'duplicate'])
+  })
+
+  it('선택 창이 준 이름과 형식을 맞춘다', () => {
+    const named = (name: string, mimeType: string) => toDriveFile({ id: 'x', name, mimeType, sizeBytes: '7' })
+    expect(named('논문', 'application/pdf')).toEqual({ driveFileId: 'x', name: '논문.pdf', size: 7 })
+    expect(named('메모.md', 'application/octet-stream').name).toBe('메모.md')
+    expect(screenFiles([named('보고서.pdf', 'application/vnd.google-apps.document')]).accepted).toEqual([])
   })
 })
 
