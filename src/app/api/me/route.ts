@@ -2,13 +2,15 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { forUser, reply } from '@/lib/server/api'
 import { currentUser } from '@/lib/server/current-user'
 import { revokeDrive } from '@/lib/server/google'
+import { readLibrary } from '@/lib/server/library'
 import { clearCookie, readCookie } from '@/lib/server/session'
 
-/** 앱을 열 때 로그인했는지 확인합니다. 하지 않았으면 email이 null입니다. */
+/** 앱을 열 때 로그인했는지 확인하고, 했으면 보관함도 함께 보냅니다. 하지 않았으면 email이 null입니다. */
 export async function GET(request: NextRequest) {
   try {
     const user = await currentUser(request)
-    return reply({ email: user?.email ?? null, picture: user?.picture ?? null })
+    if (!user) return reply({ email: null, picture: null })
+    return reply({ email: user.email, picture: user.picture, library: await readLibrary(user.library) })
   } catch {
     return reply({ error: 'failed' }, 500)
   }

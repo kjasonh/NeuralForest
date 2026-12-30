@@ -56,10 +56,16 @@ export function splitPages(pages: string[], maxBytes = MAX_CHUNK_BYTES): { no: n
 
 type ServerDoc = Omit<Doc, 'file' | 'pages' | 'unsaved'> & { saved: boolean }
 
+export interface ServerLibrary {
+  docs: ServerDoc[]
+  packs: BigPack[]
+  topics: Topics
+}
+
 const KEEP_OPEN = 5
 
-/** owner는 첫 쪽 그림을 브라우저에 보관할 때 계정을 나누는 이름입니다. */
-export function createRemoteStore(owner = ''): DocumentStore {
+/** owner는 첫 쪽 그림을 브라우저에 보관할 때 계정을 나누는 이름이고, received는 이미 받아 둔 보관함입니다. */
+export function createRemoteStore(owner = '', received?: ServerLibrary): DocumentStore {
   let packs: BigPack[] = []
   const cache = createPreviewCache(owner)
   const previews = createPreviewUrls(async (docId) => {
@@ -81,7 +87,7 @@ export function createRemoteStore(owner = ''): DocumentStore {
   const opened = new Map<string, Promise<string>>()
 
   const ready = () => {
-    loading ??= api<{ docs: ServerDoc[]; packs: BigPack[]; topics: Topics }>('GET', 'library').then(
+    loading ??= (received ? Promise.resolve(received) : api<ServerLibrary>('GET', 'library')).then(
       (library) => {
         docs = library.docs.map(({ saved, ...doc }) => ({ ...doc, file: '', pages: [], unsaved: !saved }))
         packs = library.packs

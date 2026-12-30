@@ -3,7 +3,7 @@ import { importFiles, resumeAnalysis, retrySaves } from '@/lib/import/import-fil
 import { downloadOriginal, DriveError, trashOriginal, uploadOriginal } from '@/lib/drive/client'
 import { MAX_BYTES, screenFiles } from '@/lib/import/files'
 import { toDriveFile } from '@/lib/drive/picker'
-import { createRemoteStore, splitPages } from './remote-store'
+import { createRemoteStore, splitPages, type ServerLibrary } from './remote-store'
 import type { Doc, Tag } from './types'
 
 vi.mock('@/lib/drive/client', async (original) => ({
@@ -43,6 +43,17 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 const sent = (method: string, end: string) => calls.filter((c) => c.method === method && c.path.endsWith(end))
+
+describe('열기', () => {
+  it('이미 받은 보관함이 있으면 다시 요청하지 않는다', async () => {
+    const doc = { id: 'a', title: '형법', tags: [], saved: false }
+    const received = { ...library, docs: [doc] } as unknown as ServerLibrary
+    const store = createRemoteStore('', received)
+    expect(await store.list()).toMatchObject([{ id: 'a', unsaved: true, pages: [] }])
+    expect((await store.getTopics()).names).toEqual(['형법'])
+    expect(calls).toEqual([])
+  })
+})
 
 describe('저장', () => {
   it('자리, 원본, 글자, 태그 순서로 저장한다', async () => {

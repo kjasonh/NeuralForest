@@ -23,8 +23,9 @@ import {
 import { cardPacks, needsHome } from '@/lib/packs/rules'
 import { nextColor } from '@/lib/packs/palette'
 import type { BigPack, Tier } from '@/lib/packs/types'
+import { fetchLibrary } from './early'
 import { clearPreviews } from './preview'
-import { createRemoteStore, LoginRequiredError } from './remote-store'
+import { createRemoteStore, LoginRequiredError, type ServerLibrary } from './remote-store'
 import { buildLinks, parseTagInput } from './rules'
 import { drawSamplePreview, loadSamples } from './samples'
 import { createMemoryStore, type DocumentStore } from './store'
@@ -258,7 +259,6 @@ export function useDocuments() {
   const load = useCallback(
     async (next: DocumentStore, onError: LibraryStatus) => {
       store = next
-      setStatus('loading')
       void fetchAvailability().then(setAvailability)
       try {
         if (isUnsorted(await store.list(), await store.packs())) await store.organize([]).catch(() => {})
@@ -273,17 +273,21 @@ export function useDocuments() {
     [refresh, resume],
   )
 
-  const openSamples = useCallback(() => load(createMemoryStore(loadSamples, drawSamplePreview), 'samples_error'), [load])
+  const openSamples = useCallback(() => {
+    setStatus('loading')
+    return load(createMemoryStore(loadSamples, drawSamplePreview), 'samples_error')
+  }, [load])
 
   /** 로그인했으면 보관함을, 아니면 시작 화면을 엽니다. */
   const openLibrary = useCallback(async () => {
+    setStatus('checking')
     try {
-      const response = await fetch('/api/me')
+      const response = await fetchLibrary()
       if (!response.ok) throw new Error()
-      const me = (await response.json()) as { email: string | null; picture: string | null }
+      const me = (await response.json()) as { email: string | null; picture: string | null; library?: ServerLibrary }
       setEmail(me.email)
       setPicture(me.picture)
-      if (me.email) await load(createRemoteStore(me.email), 'library_error')
+      if (me.email) await load(createRemoteStore(me.email, me.library), 'library_error')
       else {
         // 로그인이 끝난 PC에 첫 쪽 그림을 남기지 않습니다.
         void clearPreviews()

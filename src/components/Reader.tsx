@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { MarkdownBody } from '@/components/MarkdownBody'
 import type { Doc } from '@/lib/documents/types'
 import { DriveError } from '@/lib/drive/client'
@@ -125,9 +125,33 @@ export function PdfOriginal({ doc, opened, onOpenOriginal }: OriginalProps) {
   )
 }
 
+/** 마우스가 PDF를 벗어난 뒤 이만큼 기다렸다가 키보드를 돌려받습니다. 끌어서 고른 글자를 바로 복사할 수 있게 둔 시간입니다. */
+const TAKE_BACK_WAIT = 700
+
 /** 브라우저에 들어 있는 PDF 보기 기능으로 원본을 그대로 보여 줍니다. */
 function PdfView({ title, address }: { title: string; address: string }) {
   const [loaded, setLoaded] = useState(false)
+  const frame = useRef<HTMLIFrameElement>(null)
+  // PDF를 누르면 키보드가 PDF로 넘어가 Esc가 우리 화면에 오지 않습니다. 마우스가 PDF를 벗어나면 닫기 버튼으로 돌려놓습니다.
+  // PDF 위에서는 마우스 신호도 오지 않으므로, 신호가 왔다면 벗어난 것입니다.
+  useEffect(() => {
+    let timer = 0
+    const takeBack = () => {
+      timer = 0
+      if (frame.current === null || document.activeElement !== frame.current) return
+      frame.current.closest('[role=dialog]')?.querySelector<HTMLElement>('[data-close]')?.focus({ preventScroll: true })
+    }
+    const onMove = () => {
+      if (!timer && frame.current !== null && document.activeElement === frame.current) {
+        timer = window.setTimeout(takeBack, TAKE_BACK_WAIT)
+      }
+    }
+    window.addEventListener('pointermove', onMove)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('pointermove', onMove)
+    }
+  }, [])
   const canShow = useSyncExternalStore(
     noSubscription,
     () => navigator.pdfViewerEnabled !== false,
@@ -151,6 +175,7 @@ function PdfView({ title, address }: { title: string; address: string }) {
   }
   return (
     <iframe
+      ref={frame}
       // 옆의 쪽 목록은 접고 본문부터 보여 줍니다.
       src={`${address}#navpanes=0`}
       title={`${title} PDF`}
