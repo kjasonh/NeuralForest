@@ -4,9 +4,10 @@ import { CircleUserRound } from 'lucide-react'
 interface Props {
   email: string
   onLogout: () => void
+  onDelete: () => void
 }
 
-export function AccountMenu({ email, onLogout }: Props) {
+export function AccountMenu({ email, onLogout, onDelete }: Props) {
   return (
     <Menu.Root>
       <Menu.Trigger
@@ -24,6 +25,18 @@ export function AccountMenu({ email, onLogout }: Props) {
               className="mt-1.5 cursor-pointer rounded-md px-3 py-2 outline-none data-[highlighted]:bg-hover"
             >
               로그아웃
+            </Menu.Item>
+            <Menu.Item
+              render={<a href="/privacy" target="_blank" rel="noreferrer" />}
+              className="block cursor-pointer rounded-md px-3 py-2 outline-none data-[highlighted]:bg-hover"
+            >
+              개인정보 안내
+            </Menu.Item>
+            <Menu.Item
+              onClick={onDelete}
+              className="cursor-pointer rounded-md px-3 py-2 text-accent-text outline-none data-[highlighted]:bg-hover"
+            >
+              계정 지우기
             </Menu.Item>
           </Menu.Popup>
         </Menu.Positioner>

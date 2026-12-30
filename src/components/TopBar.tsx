@@ -18,6 +18,7 @@ interface Props {
   /** 로그인한 사람의 이메일. 샘플을 보고 있으면 null입니다. */
   email: string | null
   onLogout: () => void
+  onDeleteAccount: () => void
 }
 
 const VIEWS: { id: View; label: string }[] = [
@@ -35,6 +36,7 @@ export function TopBar({
   onToggleTheme,
   email,
   onLogout,
+  onDeleteAccount,
 }: Props) {
   const iconButton =
     'size-8 rounded-md border-transparent bg-transparent text-sub hover:bg-hover hover:text-text'
@@ -71,10 +73,15 @@ export function TopBar({
 
       <div className="ml-auto flex items-center gap-3">
         {email === null && (
-          <p className="hidden text-xs text-sub min-[1100px]:block">
-            <strong className="mr-1.5 font-semibold text-accent-text">개발용</strong>
-            저장되지 않으며, 새로고침하면 사라집니다
-          </p>
+          <>
+            <p className="hidden text-xs text-sub min-[1100px]:block">
+              <strong className="mr-1.5 font-semibold text-accent-text">체험 중</strong>
+              저장되지 않으며, 새로고침하면 사라집니다
+            </p>
+            <a href="/api/auth/login" className="text-xs whitespace-nowrap text-accent-text underline underline-offset-4">
+              구글로 로그인
+            </a>
+          </>
         )}
         <ThemeToggle theme={theme} onToggle={onToggleTheme} />
         <Button
@@ -84,7 +91,7 @@ export function TopBar({
           <Plus aria-hidden />
           문서 넣기
         </Button>
-        {email !== null && <AccountMenu email={email} onLogout={onLogout} />}
+        {email !== null && <AccountMenu email={email} onLogout={onLogout} onDelete={onDeleteAccount} />}
       </div>
     </header>
   )

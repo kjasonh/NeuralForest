@@ -2,6 +2,8 @@ import { mergeTags, sortByAddedAt } from './rules'
 import { organize } from '@/lib/packs/organize'
 import type { BigPack, Tier } from '@/lib/packs/types'
 import type { Preview } from './preview'
+import { findSnippet } from './rules'
+import type { Hits } from './use-body-search'
 import type { Doc, ImportMode, Tag } from './types'
 
 /** 사용자가 처음에 고른 주제와, 주제 고르기 창을 이미 띄웠는지입니다. (PRD 10-3) */
@@ -38,6 +40,10 @@ export interface DocumentStore {
   persist(docId: string, input: SaveInput): Promise<string>
   /** 저장한 글자를 불러옵니다. */
   loadPages(docId: string): Promise<string[]>
+  /** 본문에서 찾습니다. 하루 한도를 넘으면 limit입니다. */
+  search(query: string, signal: AbortSignal): Promise<Hits | 'limit'>
+  /** 문서를 지웁니다. 원본을 휴지통으로 옮기지 못했으면 false입니다. (ST-05) */
+  remove(docId: string): Promise<{ originalTrashed: boolean }>
   /** 원본을 열 수 있는 주소를 돌려줍니다. */
   openOriginal(doc: Pick<Doc, 'id' | 'file' | 'driveFileId'>): Promise<string>
   /** 앱이 붙이는 태그(AI, 간이)는 지운 적이 있으면 건너뜁니다. 직접 붙이면 다시 붙습니다. */
@@ -68,6 +74,10 @@ export function createPreviewUrls(load: (docId: string) => Promise<Blob | null>)
   const urls = new Map<string, Promise<string | null>>()
   return {
     set: (docId: string, image: Blob) => void urls.set(docId, Promise.resolve(URL.createObjectURL(image))),
+    remove(docId: string) {
+      void urls.get(docId)?.then((url) => url && URL.revokeObjectURL(url))
+      urls.delete(docId)
+    },
     /** 저장하면서 문서 번호가 바뀌었을 때 */
     move(from: string, to: string) {
       const url = urls.get(from)
@@ -145,6 +155,18 @@ export function createMemoryStore(
     persist: async (docId) => docId,
     loadPages: async (docId) => docs.find((d) => d.id === docId)?.pages ?? [],
     openOriginal: async (doc) => doc.file,
+    search: async (query) =>
+      new Map(
+        docs.flatMap((d) => {
+          const hit = findSnippet(d, query)
+          return hit ? [[d.id, hit] as const] : []
+        }),
+      ),
+    async remove(docId) {
+      docs = docs.filter((d) => d.id !== docId)
+      previews.remove(docId)
+      return { originalTrashed: true }
+    },
     addTags: (docId, tags) => update(docId, (d) => attach(d, tags)),
     removeTag: (docId, name) =>
       update(docId, (d) => {

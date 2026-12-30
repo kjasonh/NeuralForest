@@ -257,7 +257,9 @@ describe('지우기', () => {
   it('문서를 지우면 글자와 태그도 사라지고 원본 번호를 돌려준다 (ST-05)', async () => {
     const id = await add(mine, 1)
     await mine.addTags(id, [{ name: '통계', source: 'ai' }])
+    await mine.addTopics(['남길 주제'])
     expect(await mine.deleteDocument(id)).toEqual({ driveFileId: 'drive-1' })
+    expect(await query('select name from tags')).toEqual([{ name: '남길 주제' }])
     for (const table of ['documents', 'document_pages', 'document_tags']) {
       expect(await query(`select 1 from ${table}`)).toEqual([])
     }
@@ -280,7 +282,43 @@ describe('지우기', () => {
   })
 })
 
+describe('본문 검색 (FD-08)', () => {
+  it('문서마다 처음 나온 쪽과 앞뒤 글을 돌려준다', async () => {
+    const id = await add(mine, 1, ['첫 쪽', '앞의 글 과적합을 막는 방법', '과적합 다시'])
+    await add(mine, 2, ['다른 글'])
+    expect(await mine.search('과적합')).toEqual([{ id, page: 2, before: '앞의 글 ', match: '과적합', after: '을 막는 방법' }])
+    expect(await mine.search('없는말')).toEqual([])
+    expect(await mine.search('  ')).toEqual([])
+  })
+
+  it('대소문자와 줄바꿈을 가리지 않고, 찾은 글자는 원문대로 보여 준다', async () => {
+    await add(mine, 1, ['We use Deep\nLearning here'])
+    expect((await mine.search('deep  learning'))[0]).toMatchObject({ match: 'Deep Learning', page: 1 })
+  })
+
+  it('정규식 기호도 글자로만 찾는다', async () => {
+    const id = await add(mine, 1, ["a.b (c) 50% it's [x] \\d+ 끝"])
+    for (const text of ['a.b', '(c)', '50%', "it's", '[x]', '\\d+']) expect((await mine.search(text)).map((h) => h.id)).toEqual([id])
+    for (const text of ['a.c', '.*', 'axb', '***=a', '(?i)a']) expect(await mine.search(text)).toEqual([])
+  })
+
+  it('남의 문서와 지운 문서는 나오지 않는다', async () => {
+    const id = await add(mine, 1, ['비밀 글'])
+    expect(await theirs.search('비밀')).toEqual([])
+    await mine.deleteDocument(id)
+    expect(await mine.search('비밀')).toEqual([])
+  })
+})
+
 describe('계정별 제한 (개발 계획 3-1)', () => {
+  it('하루 검색 수를 넘기면 거절하고, 날이 바뀌면 다시 센다', async () => {
+    const results = await Promise.all(Array.from({ length: 8 }, () => mine.takeSearch(5)))
+    expect(results.filter(Boolean)).toHaveLength(5)
+    expect(await theirs.takeSearch(5)).toBe(true)
+    await query("update users set search_day = search_day - 1 where id = $1", [myId])
+    expect(await mine.takeSearch(5)).toBe(true)
+  })
+
   it('하루 AI 호출 수를 넘기면 거절하고, 동시에 보내도 넘지 않는다', async () => {
     const results = await Promise.all(Array.from({ length: 8 }, () => mine.takeAiCall(5)))
     expect(results.filter(Boolean)).toHaveLength(5)

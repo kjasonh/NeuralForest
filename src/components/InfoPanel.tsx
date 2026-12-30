@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { X } from 'lucide-react'
+import { Trash2, X } from 'lucide-react'
 import { Crown, typeLabel } from '@/components/Card'
 import { Button } from '@/components/ui/button'
 import { TagChip } from '@/components/TagChip'
@@ -52,9 +52,24 @@ interface Props {
   onPickTier: (tier: Tier | null) => void
   onPickHome: (name: string) => void
   onClose: () => void
+  /** 저장하거나 분석하는 중이면 지울 수 없습니다. */
+  canDelete: boolean
+  onDelete: () => void
 }
 
-export function InfoPanel({ doc, related, onSelect, onRemoveTag, onAddTags, packs, onPickTier, onPickHome, onClose }: Props) {
+export function InfoPanel({
+  doc,
+  related,
+  onSelect,
+  onRemoveTag,
+  onAddTags,
+  packs,
+  onPickTier,
+  onPickHome,
+  onClose,
+  canDelete,
+  onDelete,
+}: Props) {
   const [draft, setDraft] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -239,6 +254,19 @@ export function InfoPanel({ doc, related, onSelect, onRemoveTag, onAddTags, pack
             ))}
           </ul>
         )}
+      </section>
+
+      <section className="border-t border-line p-4">
+        <Button
+          variant="outline"
+          disabled={!canDelete}
+          onClick={onDelete}
+          className="h-9 rounded-md border-line bg-transparent px-3 text-xs text-accent-text hover:bg-hover"
+        >
+          <Trash2 aria-hidden />
+          문서 지우기
+        </Button>
+        {!canDelete && <p className="mt-2 text-xs text-sub">분석이 끝나면 지울 수 있습니다.</p>}
       </section>
     </aside>
   )

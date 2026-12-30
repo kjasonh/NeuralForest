@@ -1,4 +1,5 @@
 import dynamic from 'next/dynamic'
+import Link from 'next/link'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { Button } from '@/components/ui/button'
 import { EXAMPLE_LINKS, EXAMPLE_NODES } from '@/lib/example-graph'
@@ -15,9 +16,9 @@ const MAIN_BUTTON = 'h-12 rounded-md bg-rose px-7 text-[15px] font-semibold text
 const LOGIN_ERROR: Record<string, string> = {
   failed: '로그인하지 못했습니다. 다시 눌러 주세요.',
   drive_denied: '원본을 저장하려면 구글 드라이브 권한이 필요합니다. 다시 로그인하면서 권한을 허용해 주세요.',
+  deleted: '계정과 서버에 저장한 기록을 모두 지웠습니다. 원본은 내 구글 드라이브에 그대로 있습니다.',
 }
 
-// 개발용 "샘플 열기"는 페이즈 6D에서 없애고, 개인정보 안내 링크를 넣습니다.
 interface Props {
   theme: Theme
   onToggleTheme: () => void
@@ -34,7 +35,7 @@ export function StartScreen({ theme, onToggleTheme, onOpenSamples, onRetry, stat
     status === 'library_error'
       ? '보관함을 열지 못했습니다. 잠시 뒤 다시 열어 주세요.'
       : status === 'samples_error'
-        ? '샘플을 불러오지 못했습니다. 다시 눌러 주세요.'
+        ? '체험용 문서를 불러오지 못했습니다. 다시 눌러 주세요.'
         : loginError && (LOGIN_ERROR[loginError] ?? LOGIN_ERROR.failed)
 
   return (
@@ -83,7 +84,7 @@ export function StartScreen({ theme, onToggleTheme, onOpenSamples, onRetry, stat
                   onClick={onOpenSamples}
                   className="h-12 rounded-md border-line bg-transparent px-5 text-[15px] text-text hover:bg-hover"
                 >
-                  샘플 열기
+                  체험해 보기
                 </Button>
               </>
             )}
@@ -97,8 +98,15 @@ export function StartScreen({ theme, onToggleTheme, onOpenSamples, onRetry, stat
           <ul className="mt-8 flex flex-col gap-2 border-t border-line pt-6 text-[13px] leading-relaxed text-sub">
             <li>원본은 내 구글 드라이브에, 뽑은 글자, 태그, 한 줄 설명, PDF 첫 쪽 그림은 서버에 저장됩니다.</li>
             <li>AI 태그를 고르면 문서의 글자 일부가 구글 제미나이로 전송됩니다.</li>
+            <li>체험해 보기는 로그인 없이 예시 문서로 써 보는 것이고, 아무것도 저장하지 않습니다.</li>
             <li>만 18세 이상만 사용할 수 있습니다.</li>
           </ul>
+          <Link
+            href="/privacy"
+            className="mt-4 inline-block text-[13px] text-accent-text underline underline-offset-4"
+          >
+            개인정보 안내
+          </Link>
         </div>
       </main>
     </div>

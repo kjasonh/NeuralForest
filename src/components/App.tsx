@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CardLook } from '@/components/Card'
 import { DocumentSheet, type Origin } from '@/components/DocumentSheet'
 import { AddDialog } from '@/components/AddDialog'
+import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { DropOverlay } from '@/components/DropOverlay'
 import { EmptyLibrary } from '@/components/EmptyLibrary'
 import { FindPanel } from '@/components/FindPanel'
@@ -17,6 +18,7 @@ import { ToastList } from '@/components/ToastList'
 import { TopicDialog } from '@/components/TopicDialog'
 import { TopBar, type View } from '@/components/TopBar'
 import { filterDocs, getRelated, getTagCounts } from '@/lib/documents/rules'
+import { useBodySearch } from '@/lib/documents/use-body-search'
 import { useDocuments } from '@/lib/documents/use-documents'
 import { PreviewContext } from '@/lib/documents/use-preview'
 import { filesFromDrop, screenFiles, type ScreenedFiles } from '@/lib/import/files'
@@ -87,7 +89,11 @@ function Workspace() {
       }),
     )
   }, [docs, links, model, autoTiers])
-  const visibleDocs = useMemo(() => filterDocs(docs, query, selectedTags), [docs, query, selectedTags])
+  const search = useBodySearch(query, store.searchBody, store.email !== null)
+  const visibleDocs = useMemo(
+    () => filterDocs(docs, query, selectedTags, search.hits),
+    [docs, query, selectedTags, search.hits],
+  )
   const tagCounts = useMemo(() => getTagCounts(docs), [docs])
   const filtering = query.trim() !== '' || selectedTags.length > 0
   const matchedIds = useMemo(
@@ -178,7 +184,8 @@ function Workspace() {
   }
 
   // Esc는 문서, 카드팩, 큰 팩의 순서로 닫습니다. 이름 바꾸기와 창은 각자 먼저 처리합니다.
-  const busy = pendingFiles !== null || store.topicRequest !== null
+  const [deleting, setDeleting] = useState<'account' | { docId: string; title: string; original: boolean } | null>(null)
+  const busy = pendingFiles !== null || store.topicRequest !== null || deleting !== null
   useEffect(() => {
     if (busy) return
     const onKeyDown = (event: KeyboardEvent) => {
@@ -221,6 +228,7 @@ function Workspace() {
         onToggleTheme={toggleTheme}
         email={store.email}
         onLogout={store.logout}
+        onDeleteAccount={() => setDeleting('account')}
       />
 
       <div className="flex min-h-0 flex-1">
@@ -230,6 +238,8 @@ function Workspace() {
             docs={visibleDocs}
             tagCounts={tagCounts}
             query={query}
+            hits={search.hits}
+            searchState={search.state}
             onQueryChange={setQuery}
             selectedTags={selectedTags}
             onToggleTag={toggleTag}
@@ -316,6 +326,14 @@ function Workspace() {
                 onPickTier={(tier) => store.pickTier(openLook.doc.id, tier)}
                 onPickHome={(name) => store.pickHome(openLook.doc.id, name)}
                 onClose={closeDoc}
+                canDelete={openLook.doc.unsaved === true || openLook.doc.status !== 'analyzing' || store.analysis === null}
+                onDelete={() =>
+                  setDeleting({
+                    docId: openLook.doc.id,
+                    title: openLook.doc.title,
+                    original: Boolean(openLook.doc.driveFileId),
+                  })
+                }
               />
             </DocumentSheet>
           )}
@@ -352,6 +370,46 @@ function Workspace() {
       />
       {store.topicRequest && !pendingFiles && (
         <TopicDialog request={store.topicRequest} onChoose={store.chooseTopics} />
+      )}
+      {deleting === 'account' && (
+        <ConfirmDialog
+          title="계정을 지울까요?"
+          confirmLabel="계정 지우기"
+          onConfirm={store.deleteAccount}
+          onClose={() => setDeleting(null)}
+        >
+          <p>
+            <b className="text-text">지워지는 것:</b> 문서 {docs.length}개의 글자, 태그, 한 줄 설명, 첫 쪽 그림, 카드팩, 이메일을
+            비롯해 서버에 있는 모든 기록. 되돌릴 수 없습니다.
+          </p>
+          <p>
+            <b className="text-text">남는 것:</b> 내 구글 드라이브에 있는 원본. 필요 없으면 드라이브에서 직접 지워 주세요.
+          </p>
+        </ConfirmDialog>
+      )}
+      {deleting !== null && deleting !== 'account' && (
+        <ConfirmDialog
+          title={`'${deleting.title}'을(를) 지울까요?`}
+          confirmLabel="문서 지우기"
+          onConfirm={() => store.removeDocument(deleting.docId)}
+          onClose={() => setDeleting(null)}
+        >
+          {store.email === null ? (
+            <p>체험 중인 목록에서만 사라집니다. 새로고침하면 처음으로 돌아갑니다.</p>
+          ) : (
+            <>
+              <p>
+                <b className="text-text">지워지는 것:</b> 서버에 저장한 글자, 태그, 한 줄 설명, 첫 쪽 그림. 되돌릴 수 없습니다.
+              </p>
+              {deleting.original && (
+                <p>
+                  <b className="text-text">휴지통으로 가는 것:</b> 내 구글 드라이브의 원본. 30일 안에는 드라이브에서 되살릴 수
+                  있습니다.
+                </p>
+              )}
+            </>
+          )}
+        </ConfirmDialog>
       )}
       <DropOverlay onDrop={receiveDrop} disabled={busy} />
     </div>

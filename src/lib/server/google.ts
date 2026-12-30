@@ -93,6 +93,16 @@ export async function finishLogin(
   }
 }
 
+/** 앱에 준 권한을 구글에서 거둡니다. 실패해도 구글 계정 설정에서 거둘 수 있어 멈추지 않습니다. */
+export async function revokeDrive(refreshToken: string): Promise<void> {
+  await fetch('https://oauth2.googleapis.com/revoke', {
+    method: 'POST',
+    body: new URLSearchParams({ token: refreshToken }),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(5_000),
+  }).catch(() => {})
+}
+
 /** 브라우저가 드라이브와 직접 주고받을 때 쓰는 약 1시간짜리 토큰입니다. 연결이 끊겼으면 disconnected입니다. */
 export async function driveAccessToken(
   client: { id: string; secret: string },

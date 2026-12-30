@@ -80,3 +80,6 @@ alter table documents add column if not exists home_tag_id bigint references tag
 alter table documents add column if not exists home_why text check (home_why in ('one', 'said', 'near', 'manual'));
 -- 직접 고른 카드 등급. 비어 있으면 자동입니다.
 alter table documents add column if not exists tier_override smallint check (tier_override between 0 and 4);
+-- 계정별 하루 본문 검색 수 (개발 계획 3-1)
+alter table users add column if not exists search_day date;
+alter table users add column if not exists search_calls integer not null default 0;
