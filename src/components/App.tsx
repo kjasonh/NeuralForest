@@ -182,7 +182,13 @@ function Workspace() {
         }}
       />
       <ToastList toasts={store.toasts} onDismiss={store.dismissToast} />
-      <AddDialog files={pendingFiles} onClose={() => setPendingFiles(null)} onImport={store.importDocuments} />
+      <AddDialog
+        files={pendingFiles}
+        availability={store.availability}
+        onUnlock={store.unlockAi}
+        onClose={() => setPendingFiles(null)}
+        onImport={store.importDocuments}
+      />
       {store.topicRequest && !pendingFiles && (
         <TopicDialog request={store.topicRequest} onChoose={store.chooseTopics} />
       )}

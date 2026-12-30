@@ -163,9 +163,9 @@ describe('문서 넣기', () => {
   it('내용이 같으면 이름이 달라도, 같은 묶음 안에서도 건너뛴다 (IN-03)', async () => {
     const store = createMemoryStore(async () => [])
     const files = [md('a.md', '같음'), md('b.md', '같음'), md('a.md', '다름')]
-    const first = await importFiles(store, screenFiles(files), quiet)
+    const first = await importFiles(store, screenFiles(files), 'rule', quiet)
     expect(first).toMatchObject({ added: 2, duplicates: 1 })
-    expect(await importFiles(store, screenFiles(files), quiet)).toMatchObject({ added: 0, duplicates: 3 })
+    expect(await importFiles(store, screenFiles(files), 'rule', quiet)).toMatchObject({ added: 0, duplicates: 3 })
     expect(await store.list()).toHaveLength(2)
   })
 
@@ -173,7 +173,7 @@ describe('문서 넣기', () => {
     const store = createMemoryStore(async () => [])
     let done = 0
     const files = [md('x.pdf', '깨짐'), law[0]]
-    const result = await importFiles(store, screenFiles(files), { ...quiet, onFileDone: () => done++ })
+    const result = await importFiles(store, screenFiles(files), 'rule', { ...quiet, onFileDone: () => done++ })
     expect(result).toMatchObject({ added: 1, unreadable: [{ name: 'x.pdf', reason: 'broken' }] })
     expect(done).toBe(2)
   })
@@ -181,26 +181,26 @@ describe('문서 넣기', () => {
   it('글자를 뽑는 동안에도 목록에 보인다 (IN-06)', async () => {
     const store = createMemoryStore(async () => [])
     const seen: Doc['status'][] = []
-    await importFiles(store, screenFiles([law[0]]), { ...quiet, onChange: async () => void seen.push((await store.list())[0].status) })
+    await importFiles(store, screenFiles([law[0]]), 'rule', { ...quiet, onChange: async () => void seen.push((await store.list())[0].status) })
     expect(seen).toEqual(['analyzing', 'done'])
   })
 
   it('지금 쓰는 태그가 새 문서에 붙는다', async () => {
     const store = createMemoryStore(async () => [])
-    await importFiles(store, screenFiles([law[0]]), quiet)
+    await importFiles(store, screenFiles([law[0]]), 'rule', quiet)
     await store.addTags((await store.list())[0].id, [{ name: '형법', source: 'manual' }])
-    await importFiles(store, screenFiles([law[1]]), quiet)
+    await importFiles(store, screenFiles([law[1]]), 'rule', quiet)
     expect((await store.list())[0].tags).toEqual([{ name: '형법', source: 'rule' }])
   })
 
   it('"형법"을 고르면 세 문서가 이어지고, 뒤에 넣는 문서에도 붙는다 (RT-05)', async () => {
     const store = createMemoryStore(async () => [])
-    const { ids } = await importFiles(store, screenFiles(law), quiet)
+    const { ruleIds } = await importFiles(store, screenFiles(law), 'rule', quiet)
     expect((await store.list()).every((d) => d.tags.length === 0)).toBe(true)
     await store.addTopics(['형법'])
-    expect(await applyTopics(store, ['형법'], ids)).toBe(3)
+    expect(await applyTopics(store, ['형법'], ruleIds)).toBe(3)
     expect(buildLinks(await store.list())).toHaveLength(3)
-    await importFiles(store, screenFiles([md('형법 각론.md', '새 문서')]), quiet)
+    await importFiles(store, screenFiles([md('형법 각론.md', '새 문서')]), 'rule', quiet)
     expect((await store.list()).filter((d) => d.tags.some((t) => t.name === '형법'))).toHaveLength(4)
   })
 })

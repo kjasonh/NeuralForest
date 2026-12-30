@@ -1,3 +1,4 @@
+import type { StopReason } from '@/lib/ai/queue'
 import type { ExcludedFile, ExcludeReason } from './files'
 import type { UnreadableReason } from './read'
 
@@ -39,4 +40,20 @@ export function summarizeImport({ added, duplicates, excluded, unreadable }: Imp
       .join(', '),
     details: unreadable.map((f) => `${f.name}: ${UNREADABLE_TEXT[f.reason]}`),
   }
+}
+
+const STOP_TEXT: Record<StopReason, string> = {
+  daily_limit: '오늘 쓸 수 있는 AI 분석을 모두 썼습니다. 간이 태그를 붙였습니다',
+  ip_limit: '잠시 동안 AI 분석을 쉬고 있습니다. 남은 문서에는 간이 태그를 붙였습니다',
+  region: '지금 접속한 지역에서는 AI 태그를 쓸 수 없습니다. 간이 태그를 붙였습니다',
+  denied: '접근 키를 확인하지 못했습니다. 남은 문서에는 간이 태그를 붙였습니다',
+}
+
+/** AI 분석이 끝났을 때, 간이 태그로 바꾼 문서가 있으면 이유를 알립니다. (PRD 8장) */
+export function summarizeAi({ failed, stop }: { failed: number; stop: StopReason | null }): Notice[] {
+  const messages = [
+    failed > 0 && `AI가 답하지 않아 문서 ${failed}개에 간이 태그를 붙였습니다`,
+    stop && STOP_TEXT[stop],
+  ].filter((message) => typeof message === 'string')
+  return messages.map((message) => ({ tone: 'warn', message, details: [] }))
 }
