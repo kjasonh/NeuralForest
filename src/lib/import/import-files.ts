@@ -49,11 +49,11 @@ async function contentOf(item: Incoming): Promise<File> {
   }
 }
 
-/** 동시에 받고 읽는 파일 수. PDF마다 따로 읽으므로 함께 하면 빨라지고, 더 늘리면 메모리를 많이 씁니다. */
+/** 동시에 받고 읽고 저장하는 파일 수. PDF마다 따로 읽으므로 함께 하면 빨라지고, 더 늘리면 메모리를 많이 씁니다. */
 const PARALLEL = 3
 
 /**
- * 파일을 받고 글자를 뽑는 일은 몇 개씩 함께 하고, 중복 확인과 저장은 고른 순서대로 하나씩 합니다.
+ * 파일을 받고 글자를 뽑아 저장하는 일은 몇 개씩 함께 하고, 중복 확인만 고른 순서대로 하나씩 합니다.
  * 같은 묶음 안에서도 앞에 넣은 문서와 비교됩니다. 한 파일이 실패해도 나머지는 계속합니다.
  */
 export async function importFiles(
@@ -75,11 +75,9 @@ export async function importFiles(
   }
   const startedAt = Date.now()
   const claimInOrder = createLine()
-  const saveInOrder = createLine()
 
   const importOne = async (item: Incoming, index: number) => {
     const claim = claimInOrder()
-    const save = saveInOrder()
     try {
       const file = await contentOf(item)
       // 선택 창이 크기를 알려 주지 않은 파일입니다.
@@ -133,7 +131,6 @@ export async function importFiles(
       }
       const linkTo = 'driveFileId' in item ? item.driveFileId : null
       const pages = opened.type === 'md' ? doc.pages : await opened.readPages()
-      await save.turn
       await saveAndTag(store, { docId: doc.id, title: doc.title, file, pages, mode, preview, linkTo }, result, progress)
       // 나머지를 읽는 동안 AI가 먼저 시작할 수 있게 한 묶음이 차면 바로 넘깁니다.
       if (progress.onAiReady && result.aiIds.length >= MAX_BATCH) progress.onAiReady(result.aiIds.splice(0, MAX_BATCH))
@@ -143,7 +140,6 @@ export async function importFiles(
       progress.onFileDone()
     } finally {
       claim.done()
-      save.done()
     }
   }
 
@@ -290,13 +286,14 @@ export async function analyzeWithAi(
     const attempt = await tag(async () => buildRequest(docs.map((d) => d.pages), await knownTags(store)))
     if ('stop' in attempt) result.stop = attempt.stop
     if (!('results' in attempt)) return docs
-    const missing: Doc[] = []
-    for (const [i, doc] of docs.entries()) {
-      const answer = attempt.results[i]
-      if (answer) await finish(doc, () => saveAnswer(store, doc, answer))
-      else missing.push(doc)
-    }
-    return missing
+    const { results } = attempt
+    await Promise.all(
+      docs.map(async (doc, i) => {
+        const answer = results[i]
+        if (answer) await finish(doc, () => saveAnswer(store, doc, answer))
+      }),
+    )
+    return docs.filter((_, i) => !results[i])
   }
 
   const finish = async (doc: Doc, save: () => Promise<void>) => {

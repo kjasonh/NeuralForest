@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url'
 import { GlobalWorkerOptions } from 'pdfjs-dist'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { buildLinks } from '@/lib/documents/rules'
-import { createMemoryStore } from '@/lib/documents/store'
+import { createMemoryStore, SaveError } from '@/lib/documents/store'
 import type { Doc } from '@/lib/documents/types'
 import { screenFiles, titleOf } from './files'
 import { applyTopics, importFiles } from './import-files'
@@ -41,6 +41,24 @@ describe('여러 파일을 함께 읽기', () => {
     const result = await importFiles(store, screenFiles(files), 'rule', quiet)
     expect(result).toMatchObject({ added: 2, duplicates: 1 })
     expect((await store.list()).map((d) => d.title)).toEqual(['처음', '끝'])
+  })
+
+  it('저장도 3개까지 함께 하고, 하나가 실패해도 나머지는 저장한다', async () => {
+    const store = createMemoryStore(async () => [])
+    let saving = 0
+    let most = 0
+    const persist = store.persist
+    store.persist = async (docId, input) => {
+      most = Math.max(most, ++saving)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      saving--
+      if (input.file.name === '1.md') throw new SaveError('failed')
+      return persist(docId, input)
+    }
+    const files = Array.from({ length: 7 }, (_, i) => slow(`${i}.md`, `글 ${i}`, 1))
+    const result = await importFiles(store, screenFiles(files), 'rule', quiet)
+    expect([result.added, result.unsaved.map((job) => job.title), most]).toEqual([6, ['1'], 3])
+    expect((await store.list()).map((d) => d.title)).toEqual(['0', '1', '2', '3', '4', '5', '6'])
   })
 
   it('5개가 모이면 AI에 먼저 넘기고, 한 번에 3개까지만 읽는다', async () => {

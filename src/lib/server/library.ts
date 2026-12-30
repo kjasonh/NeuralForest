@@ -144,6 +144,7 @@ export function createLibrary(query: Query, userId: string) {
          where (select count(*) from documents where user_id = $1) < $7
          on conflict do nothing returning id`,
         [userId, doc.title, doc.type, doc.hash, doc.pageCount, doc.addedAt, LIMITS.documents, doc.id, doc.mode],
+        userId,
       )
       if (created) return { state: 'created', id: created.id, driveFileId: null }
       // 자리가 없거나, 다른 창에서 같은 문서를 막 넣은 경우입니다.
@@ -164,6 +165,7 @@ export function createLibrary(query: Query, userId: string) {
          select doc.id, input.no, input.text from doc, unnest($3::int[], $4::text[]) as input(no, text)
          on conflict (document_id, page_no) do update set text = excluded.text returning page_no`,
         [userId, docId, pages.map((p) => p.no), pages.map((p) => p.text), LIMITS.textBytes],
+        userId,
       )
       return saved.length > 0
     },
@@ -245,6 +247,7 @@ export function createLibrary(query: Query, userId: string) {
          on conflict (document_id) do update set image = excluded.image, width = excluded.width, height = excluded.height
          returning document_id`,
         [userId, docId, image.toString('base64'), width, height, image.byteLength, LIMITS.textBytes],
+        userId,
       )
       return rows.length > 0
     },
