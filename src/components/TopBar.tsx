@@ -60,7 +60,10 @@ export function TopBar({
       >
         <PanelLeft aria-hidden />
       </Button>
-      <h1 className="text-[15px] font-bold">NeuralForest</h1>
+      <h1 className="flex items-center gap-2 text-[15px] font-bold">
+        <img src="/logo.png" alt="" width={28} height={28} />
+        NeuralForest
+      </h1>
 
       <div role="group" aria-label="보기 전환" className="flex rounded-lg bg-raise p-0.5">
         {VIEWS.map((item) => (

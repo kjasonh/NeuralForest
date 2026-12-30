@@ -57,6 +57,7 @@ export function StartScreen({ theme, onToggleTheme, onOpenSamples, onRetry, stat
 
       <main className="relative z-10 flex h-full flex-col justify-center px-6 sm:px-12 lg:pl-[101px]">
         <div className="max-w-[440px]">
+          <img src="/logo.png" alt="" width={72} height={72} className="mb-5" />
           <h1 className="text-[44px] leading-tight font-bold tracking-tight text-balance">NeuralForest</h1>
           <p className="mt-4 text-[17px] leading-relaxed text-sub text-pretty">
             문서를 넣으면 AI가 태그를 붙이고,
