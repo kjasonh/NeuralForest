@@ -362,7 +362,7 @@ export function createLibrary(query: Query, userId: string) {
       return rows.length > 0
     },
 
-    /** 문서와 글자, 태그를 지우고, 휴지통으로 옮길 원본 번호를 돌려줍니다. (ST-05) */
+    /** 문서와 글자, 태그를 지우고, 드라이브의 원본 번호를 돌려줍니다. (ST-05) */
     async deleteDocument(docId: string): Promise<{ driveFileId: string | null } | null> {
       const [row] = await query<{ driveFileId: string | null }>(
         'delete from documents where id = $2 and user_id = $1 returning drive_file_id as "driveFileId"',

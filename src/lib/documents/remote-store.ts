@@ -187,7 +187,7 @@ export function createRemoteStore(owner = ''): DocumentStore {
       }
     },
 
-    async remove(docId) {
+    async remove(docId, withOriginal) {
       let driveFileId = docs.find((d) => d.id === docId)?.driveFileId ?? null
       if (!local.has(docId)) {
         try {
@@ -203,7 +203,7 @@ export function createRemoteStore(owner = ''): DocumentStore {
       void cache.remove(docId)
       void opened.get(docId)?.then(URL.revokeObjectURL, () => {})
       opened.delete(docId)
-      if (!driveFileId) return { originalTrashed: true }
+      if (!withOriginal || !driveFileId) return { originalTrashed: true }
       return trashOriginal(driveFileId).then(
         () => ({ originalTrashed: true }),
         () => ({ originalTrashed: false }),

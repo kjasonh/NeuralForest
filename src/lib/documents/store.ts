@@ -42,8 +42,8 @@ export interface DocumentStore {
   loadPages(docId: string): Promise<string[]>
   /** 본문에서 찾습니다. 하루 한도를 넘으면 limit입니다. */
   search(query: string, signal: AbortSignal): Promise<Hits | 'limit'>
-  /** 문서를 지웁니다. 원본을 휴지통으로 옮기지 못했으면 false입니다. (ST-05) */
-  remove(docId: string): Promise<{ originalTrashed: boolean }>
+  /** 문서를 지웁니다. 드라이브의 원본은 trashOriginal일 때만 휴지통으로 옮기고, 옮기지 못했으면 false입니다. (ST-05) */
+  remove(docId: string, trashOriginal: boolean): Promise<{ originalTrashed: boolean }>
   /** 원본을 열 수 있는 주소를 돌려줍니다. */
   openOriginal(doc: Pick<Doc, 'id' | 'file' | 'driveFileId'>): Promise<string>
   /** 앱이 붙이는 태그(AI, 간이)는 지운 적이 있으면 건너뜁니다. 직접 붙이면 다시 붙습니다. */

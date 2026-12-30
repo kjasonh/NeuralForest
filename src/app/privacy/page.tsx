@@ -55,8 +55,8 @@ export default function PrivacyPage() {
         <Section title="언제까지 저장하나요">
           <ul className="list-disc space-y-1.5 pl-5">
             <li>
-              <b>문서를 지우면</b> 그 문서의 글자, 태그, 한 줄 설명, 첫 쪽 그림을 서버에서 바로 지우고, 원본은 내 구글
-              드라이브의 휴지통으로 옮깁니다.
+              <b>문서를 지우면</b> 그 문서의 글자, 태그, 한 줄 설명, 첫 쪽 그림을 서버에서 바로 지웁니다. 내 구글
+              드라이브의 원본은 그대로 두고, 지울 때 직접 고른 경우에만 휴지통으로 옮깁니다.
             </li>
             <li>
               <b>계정을 지우면</b> 서버에 있는 그 계정의 기록을 모두 바로 지웁니다. 드라이브의 원본은 내 것이므로 그대로
@@ -105,7 +105,7 @@ export default function PrivacyPage() {
 
         <Section title="이용할 수 있는 나이와 문의">
           <p>
-            만 18세 이상만 사용할 수 있습니다. 궁금한 점이나 요청은{' '}
+            구글 제미나이 API의 약관에 따라 만 18세 이상만 사용할 수 있습니다. 궁금한 점이나 요청은{' '}
             <Out href="https://github.com/kjasonh/NeuralForest/issues">GitHub의 문의 게시판</Out>에 남겨 주세요. 누구나 볼 수
             있는 곳이니 개인정보는 적지 마세요.
           </p>

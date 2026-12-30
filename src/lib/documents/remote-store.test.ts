@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { importFiles, resumeAnalysis, retrySaves } from '@/lib/import/import-files'
-import { DriveError, uploadOriginal } from '@/lib/drive/client'
+import { DriveError, trashOriginal, uploadOriginal } from '@/lib/drive/client'
 import { screenFiles } from '@/lib/import/files'
 import { createRemoteStore, splitPages } from './remote-store'
 import type { Doc, Tag } from './types'
@@ -8,6 +8,7 @@ import type { Doc, Tag } from './types'
 vi.mock('@/lib/drive/client', async (original) => ({
   ...(await original<typeof import('@/lib/drive/client')>()),
   uploadOriginal: vi.fn(),
+  trashOriginal: vi.fn(async () => {}),
 }))
 
 /** 서버를 흉내 냅니다. fail에 맞는 요청은 실패합니다. */
@@ -32,6 +33,7 @@ beforeEach(() => {
     if (status) return Response.json({ error: status === 409 ? 'duplicate' : 'failed' }, { status })
     if (path === 'library') return Response.json(library)
     if (path === 'documents') return Response.json({ state: 'created', id: body.id, driveFileId: null })
+    if (init.method === 'DELETE') return Response.json({ driveFileId: 'drive-file-1' })
     if (path.endsWith('/pages') && init.method === 'GET') return Response.json({ pages: [law] })
     return Response.json({ tags: (body.tags as Tag[]) ?? [] })
   })
@@ -114,6 +116,21 @@ describe('저장', () => {
     const result = await importFiles(store, screenFiles([md('a.md', law), md('b.md', '통계')]), 'rule', quiet)
     expect(result).toMatchObject({ added: 2, interrupted: 1 })
     expect((await store.list()).map((d) => d.status)).toEqual(['analyzing', 'done'])
+  })
+})
+
+describe('지우기 (ST-05)', () => {
+  it('드라이브의 원본은 고른 때만 휴지통으로 옮긴다', async () => {
+    const store = createRemoteStore()
+    await importFiles(store, screenFiles([md('a.md', law), md('b.md', '통계')]), 'rule', quiet)
+    const [a, b] = await store.list()
+    vi.mocked(trashOriginal).mockClear()
+    await store.remove(a.id, false)
+    expect(trashOriginal).not.toHaveBeenCalled()
+    vi.mocked(trashOriginal).mockRejectedValueOnce(new DriveError('failed'))
+    expect(await store.remove(b.id, true)).toEqual({ originalTrashed: false })
+    expect(trashOriginal).toHaveBeenCalledTimes(1)
+    expect(await store.list()).toEqual([])
   })
 })
 
