@@ -1,0 +1,190 @@
+import { readFile } from 'node:fs/promises'
+import { PGlite } from '@electric-sql/pglite'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import type { Query } from './db'
+import { createLibrary, LIMITS, signIn, userEmail, type Library } from './library'
+
+// PC 안에서 도는 진짜 PostgreSQL입니다. 네온에는 연결하지 않습니다.
+let query: Query
+let mine: Library
+let theirs: Library
+let myId: string
+
+beforeAll(async () => {
+  const db = new PGlite()
+  const schema = await readFile('db/schema.sql', 'utf8')
+  await db.exec(schema)
+  await db.exec(schema)
+  query = async <Row>(text: string, params: unknown[] = []) => (await db.query<Row>(text, params)).rows
+}, 30_000)
+
+beforeEach(async () => {
+  await query('delete from users')
+  myId = await signIn(query, 'google-1', 'me@example.com')
+  mine = createLibrary(query, myId)
+  theirs = createLibrary(query, await signIn(query, 'google-2', 'other@example.com'))
+})
+
+const input = (n: number, pageCount = 1) => ({
+  title: `문서 ${n}`,
+  type: 'pdf' as const,
+  hash: n.toString(16).padStart(64, '0'),
+  pageCount,
+  addedAt: new Date(Date.UTC(2026, 11, 30, 0, n)).toISOString(),
+})
+
+async function add(library: Library, n: number, pages = ['본문']) {
+  const result = await library.create(input(n, pages.length))
+  if (!('id' in result)) throw new Error(result.state)
+  await library.savePages(result.id, pages.map((text, i) => ({ no: i + 1, text })))
+  await library.attachOriginal(result.id, `drive-${n}`)
+  return result.id
+}
+
+describe('저장하고 불러오기 (ST-02)', () => {
+  it('최근에 넣은 순서로, 태그는 붙인 순서로 돌려준다', async () => {
+    await add(mine, 1)
+    const id = await add(mine, 2, ['첫 쪽', '둘째 쪽'])
+    await mine.finishAnalysis(id, 'done', [
+      { name: '형법', source: 'ai' },
+      { name: '가', source: 'ai' },
+    ])
+    const docs = await mine.list()
+    expect(docs.map((d) => d.title)).toEqual(['문서 2', '문서 1'])
+    expect(docs[0]).toMatchObject({ ...input(2, 2), saved: true, status: 'done', driveFileId: 'drive-2' })
+    expect(docs[0].tags).toEqual([
+      { name: '형법', source: 'ai' },
+      { name: '가', source: 'ai' },
+    ])
+    expect(await mine.pages(id)).toEqual(['첫 쪽', '둘째 쪽'])
+  })
+
+  it('다시 로그인해도 같은 사람이고, 바뀐 이메일을 따른다', async () => {
+    expect(await signIn(query, 'google-1', 'new@example.com')).toBe(myId)
+    expect(await userEmail(query, myId)).toBe('new@example.com')
+  })
+
+  it('이미 저장한 내용은 중복이고, 다른 사람은 넣을 수 있다 (ST-07)', async () => {
+    await add(mine, 1)
+    expect(await mine.create(input(1))).toEqual({ state: 'duplicate' })
+    expect(await theirs.create(input(1))).toMatchObject({ state: 'created' })
+  })
+
+  it('원본이나 글자 중 하나만 있으면 저장되지 않은 것이고, 이어서 저장할 수 있다 (ST-08)', async () => {
+    const first = await mine.create(input(1, 2))
+    const id = 'id' in first ? first.id : ''
+    await mine.attachOriginal(id, 'drive-1')
+    await mine.savePages(id, [{ no: 1, text: '첫 쪽' }])
+    expect((await mine.list())[0].saved).toBe(false)
+    expect(await mine.create(input(1, 2))).toEqual({ id, state: 'resumed' })
+    await mine.savePages(id, [{ no: 2, text: '둘째 쪽' }])
+    expect((await mine.list())[0].saved).toBe(true)
+  })
+})
+
+describe('태그', () => {
+  it('지운 태그는 앱이 다시 붙이지 못하고, 직접 붙이면 돌아온다 (AI-03)', async () => {
+    const id = await add(mine, 1)
+    const names = async () => (await mine.list())[0].tags
+    await mine.addTags(id, [{ name: '통계', source: 'ai' }])
+    await mine.removeTag(id, '통계')
+    await mine.addTags(id, [{ name: '통계', source: 'ai' }])
+    await mine.addTags(id, [{ name: '통계', source: 'rule' }])
+    expect(await names()).toEqual([])
+    await mine.addTags(id, [{ name: '통계', source: 'manual' }])
+    await mine.addTags(id, [{ name: '통계', source: 'ai' }])
+    expect(await names()).toEqual([{ name: '통계', source: 'manual' }])
+  })
+
+  it('고른 주제와 창을 띄웠는지를 기억한다', async () => {
+    await mine.addTopics(['형법', '판례'])
+    await mine.addTopics(['형법'])
+    await mine.markTopicsAsked()
+    expect(await mine.topics()).toEqual({ names: ['형법', '판례'], asked: true })
+    expect(await theirs.topics()).toEqual({ names: [], asked: false })
+  })
+})
+
+describe('주인 확인 (ST-04)', () => {
+  it('다른 계정은 내 문서를 읽거나 바꾸거나 지울 수 없다', async () => {
+    const id = await add(mine, 1, ['비밀 글'])
+    await mine.addTags(id, [{ name: '내태그', source: 'manual' }])
+    const before = await mine.list()
+
+    expect(await theirs.list()).toEqual([])
+    expect(await theirs.pages(id)).toEqual([])
+    expect(await theirs.savePages(id, [{ no: 1, text: '바꿔치기' }])).toBe(false)
+    expect(await theirs.attachOriginal(id, 'other')).toBe(false)
+    await theirs.addTags(id, [{ name: '남의태그', source: 'manual' }])
+    await theirs.removeTag(id, '내태그')
+    await theirs.finishAnalysis(id, 'no_text', [])
+    expect(await theirs.deleteDocument(id)).toBeNull()
+
+    expect(await mine.list()).toEqual(before)
+    expect(await mine.pages(id)).toEqual(['비밀 글'])
+    expect(await query('select 1 from tags where name = $1', ['남의태그'])).toEqual([])
+  })
+
+  it('SQL처럼 생긴 이름도 글자로만 저장한다', async () => {
+    const id = await add(mine, 1)
+    const name = "'; drop table--"
+    await mine.addTags(id, [{ name, source: 'manual' }])
+    expect((await mine.list())[0].tags[0].name).toBe(name)
+  })
+})
+
+describe('지우기', () => {
+  it('문서를 지우면 글자와 태그도 사라지고 원본 번호를 돌려준다 (ST-05)', async () => {
+    const id = await add(mine, 1)
+    await mine.addTags(id, [{ name: '통계', source: 'ai' }])
+    expect(await mine.deleteDocument(id)).toEqual({ driveFileId: 'drive-1' })
+    for (const table of ['documents', 'document_pages', 'document_tags']) {
+      expect(await query(`select 1 from ${table}`)).toEqual([])
+    }
+  })
+
+  it('계정을 지우면 그 사람의 기록만 모두 사라진다 (ST-06)', async () => {
+    const id = await add(mine, 1)
+    await mine.addTags(id, [{ name: '통계', source: 'ai' }])
+    await add(theirs, 1)
+    await mine.deleteAccount()
+    expect(await userEmail(query, myId)).toBeNull()
+    for (const table of ['documents', 'tags']) expect(await query(`select 1 from ${table} where user_id = $1`, [myId])).toEqual([])
+    expect(await query('select 1 from document_pages')).toHaveLength(1)
+    expect(await query('select 1 from document_tags')).toEqual([])
+    expect(await theirs.list()).toHaveLength(1)
+  })
+})
+
+describe('계정별 제한 (개발 계획 3-1)', () => {
+  it('하루 AI 호출 수를 넘기면 거절하고, 동시에 보내도 넘지 않는다', async () => {
+    const results = await Promise.all(Array.from({ length: 8 }, () => mine.takeAiCall(5)))
+    expect(results.filter(Boolean)).toHaveLength(5)
+    expect(await theirs.takeAiCall(5)).toBe(true)
+    await query(`update users set ai_day = ai_day - 1 where id = $1`, [myId])
+    expect(await mine.takeAiCall(5)).toBe(true)
+  })
+
+  it('저장량을 넘는 글자는 저장하지 않는다', async () => {
+    const result = await mine.create(input(1, 2))
+    const id = 'id' in result ? result.id : ''
+    const half = 'a'.repeat(LIMITS.textBytes / 2)
+    expect(await mine.savePages(id, [{ no: 1, text: half }])).toBe(true)
+    expect(await mine.savePages(id, [{ no: 2, text: `${half}a` }])).toBe(false)
+    expect((await mine.list())[0].saved).toBe(false)
+  }, 30_000)
+
+  it('전체 쪽수를 넘는 쪽은 저장하지 않는다', async () => {
+    const result = await mine.create(input(1, 1))
+    expect(await mine.savePages('id' in result ? result.id : '', [{ no: 2, text: '초과' }])).toBe(false)
+  })
+
+  it('문서 수를 넘기면 거절한다', async () => {
+    await query(
+      `insert into documents (user_id, title, type, hash, page_count, status)
+       select $1, 'x', 'md', lpad(to_hex(n + 100000), 64, '0'), 1, 'done' from generate_series(1, $2::int) n`,
+      [myId, LIMITS.documents],
+    )
+    expect(await mine.create(input(1))).toEqual({ state: 'full' })
+  })
+})
