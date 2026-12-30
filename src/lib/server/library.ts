@@ -288,7 +288,8 @@ export function createLibrary(query: Query, userId: string) {
       })
 
       const flat = (list: BigPack[]) => list.flatMap((g) => g.tags.map((name) => `${g.id} ${name}`)).sort().join('\n')
-      if (flat(packs) !== flat(saved)) {
+      const changedPacks = flat(packs) !== flat(saved)
+      if (changedPacks) {
         // 이미 있는 큰 팩의 이름과 색은 건드리지 않습니다.
         await query(
           `insert into big_packs (id, user_id, color) select id, $1, color from unnest($2::uuid[], $3::int[]) as t(id, color)
@@ -306,10 +307,9 @@ export function createLibrary(query: Query, userId: string) {
           `delete from big_packs g where g.user_id = $1 and not exists (select 1 from tags t where t.big_pack_id = g.id)`,
           [userId],
         )
-        // 다시 불러왔을 때와 같은 순서로 돌려주어 큰 팩의 자리가 바뀌지 않게 합니다.
-        const order = (await this.packs()).map((g) => g.id)
-        packs.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))
       }
+      // 다시 불러왔을 때와 같은 순서로 돌려주어 큰 팩의 자리와 자동으로 붙는 이름이 바뀌지 않게 합니다.
+      const stored = changedPacks ? await this.packs() : saved
       if (homes.size > 0) {
         const rows = [...homes]
         await query(
@@ -325,7 +325,7 @@ export function createLibrary(query: Query, userId: string) {
           [userId, rows.map(([id]) => id), rows.map(([, h]) => h?.name ?? null), rows.map(([, h]) => h?.why ?? null)],
         )
       }
-      return { packs, homes: Object.fromEntries(homes) }
+      return { packs: stored, homes: Object.fromEntries(homes) }
     },
 
     /** 큰 팩의 이름이나 색을 직접 바꿉니다. 바꾼 큰 팩은 다시 묶을 때 지킵니다. (CP-03) */

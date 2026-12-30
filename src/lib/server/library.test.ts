@@ -157,7 +157,9 @@ describe('카드팩', () => {
     expect(packs).toHaveLength(1)
     expect(new Set(packs[0].tags)).toEqual(new Set(['통계', '실험설계']))
     expect(homes[a]).toEqual({ name: '통계', why: 'said' })
-    expect(await mine.packs()).toEqual([{ ...packs[0], tags: expect.any(Array), locked: false, name: null }])
+    // 카드팩 순서까지 같아야 자동으로 붙는 이름이 새로고침 뒤에도 같습니다.
+    expect(packs).toEqual(await mine.packs())
+    expect(packs[0]).toMatchObject({ locked: false, name: null })
     const docs = await mine.list()
     expect(docs.find((d) => d.id === a)).toMatchObject({ summary: '설명 1', home: { name: '통계', why: 'said' }, tierPick: null })
     expect(docs.find((d) => d.id === b)!.home).toEqual(homes[b])
