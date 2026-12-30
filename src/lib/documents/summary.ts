@@ -7,14 +7,18 @@ export const MAX_SUMMARY = 40
 const SCANNED = '글자를 읽을 수 없는 스캔 문서입니다.'
 
 /** AI를 쓰지 않았거나 AI의 설명을 쓸 수 없을 때 본문의 첫 문장으로 만듭니다. */
-export function firstSentence(pages: string[], status: DocStatus = 'done'): string {
+export function firstSentence(pages: string[], status: DocStatus = 'done', title = ''): string {
   if (status === 'no_text') return SCANNED
   const page = pages.find((text) => text.trim()) ?? ''
-  // 제목 줄은 카드 위쪽에 이미 있으므로 되도록 건너뜁니다.
+  // 제목은 카드 위쪽에 이미 있으므로 되도록 건너뜁니다.
   const lines = page.slice(0, 5_000).split('\n')
   const body = lines.filter((line) => !/^#+\s/.test(line)).join('\n')
   const text = plainText(body.trim() ? body : page.slice(0, 5_000)).replace(/[*_`>|]+/g, '')
-  const sentence = text.split(/(?<=[.!?。])\s/)[0].trim()
+  const start = title && text.length > title.length && text.startsWith(title) ? title.length : 0
+  const sentence = text
+    .slice(start)
+    .trim()
+    .split(/(?<=[.!?。])\s/)[0].trim()
   const letters = [...sentence]
   return letters.length > MAX_SUMMARY ? `${letters.slice(0, MAX_SUMMARY - 1).join('').trimEnd()}…` : sentence
 }

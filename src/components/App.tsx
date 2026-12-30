@@ -1,14 +1,16 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { CardLook } from '@/components/Card'
+import { DocumentSheet, type Origin } from '@/components/DocumentSheet'
 import { AddDialog } from '@/components/AddDialog'
 import { DropOverlay } from '@/components/DropOverlay'
 import { EmptyLibrary } from '@/components/EmptyLibrary'
 import { FindPanel } from '@/components/FindPanel'
-import { GraphView } from '@/components/GraphView'
+import { GraphView, type GraphViewHandle } from '@/components/GraphView'
 import { InfoPanel } from '@/components/InfoPanel'
 import { NarrowNotice } from '@/components/NarrowNotice'
-import { Reader } from '@/components/Reader'
+import { PackView, type PackViewHandle } from '@/components/PackView'
 import { StartScreen } from '@/components/StartScreen'
 import { StatusBar } from '@/components/StatusBar'
 import { ToastList } from '@/components/ToastList'
@@ -16,9 +18,12 @@ import { TopicDialog } from '@/components/TopicDialog'
 import { TopBar, type View } from '@/components/TopBar'
 import { filterDocs, getRelated, getTagCounts } from '@/lib/documents/rules'
 import { useDocuments } from '@/lib/documents/use-documents'
+import { PreviewContext } from '@/lib/documents/use-preview'
 import { filesFromDrop, screenFiles, type ScreenedFiles } from '@/lib/import/files'
 import { summarizeImport } from '@/lib/import/summary'
 import { createGraphLayout } from '@/lib/graph/layout'
+import { homeKey, isTop, navTo, parentOf, resolveNav, splitKey, TOP, type Nav } from '@/lib/packs/layout'
+import { buildPackModel, coreScores, tiers } from '@/lib/packs/rules'
 import { useTheme } from '@/lib/theme'
 
 export default function App() {
@@ -36,9 +41,8 @@ function Workspace() {
   const store = useDocuments()
   const { theme, toggleTheme } = useTheme()
 
-  const [view, setView] = useState<View>('docs')
+  const [view, setView] = useState<View>('packs')
   const [leftOpen, setLeftOpen] = useState(true)
-  const [rightOpen, setRightOpen] = useState(true)
   const [pendingFiles, setPendingFiles] = useState<ScreenedFiles | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   // 그래프를 닫아도 점의 자리를 기억합니다.
@@ -47,7 +51,42 @@ function Workspace() {
   const [query, setQuery] = useState('')
   const [selectedTags, setSelectedTags] = useState<string[]>([])
 
-  const { docs, links } = store
+  const { docs, links, packs } = store
+  const stage = useRef<HTMLElement>(null)
+  const packView = useRef<PackViewHandle>(null)
+  const graphView = useRef<GraphViewHandle>(null)
+  const [wantedNav, setNav] = useState<Nav>(TOP)
+  const [showAll, setShowAll] = useState(true)
+  const [peekId, setPeekId] = useState<string | null>(null)
+  // 열린 문서. key는 카드의 자리이고, origin은 그래프에서 커지기 시작한 자리입니다.
+  const [open, setOpen] = useState<{ key: string; origin: Origin | null; closing: boolean } | null>(null)
+
+  const model = useMemo(() => buildPackModel(docs, packs), [docs, packs])
+  const nav = useMemo(() => resolveNav(wantedNav, model), [wantedNav, model])
+  const scores = useMemo(() => coreScores(docs, links), [docs, links])
+  const autoTiers = useMemo(() => tiers(scores), [scores])
+  const looks = useMemo(() => {
+    const degree = new Map<string, number>()
+    for (const { source, target } of links) {
+      degree.set(source, (degree.get(source) ?? 0) + 1)
+      degree.set(target, (degree.get(target) ?? 0) + 1)
+    }
+    return new Map(
+      docs.map((doc): [string, CardLook] => {
+        const home = model.homes.get(doc.id)?.name
+        return [
+          doc.id,
+          {
+            doc,
+            home,
+            degree: degree.get(doc.id) ?? 0,
+            tier: doc.tierPick ?? autoTiers.get(doc.id) ?? 4,
+            color: home === undefined ? null : model.groupOf.get(home)!.color,
+          },
+        ]
+      }),
+    )
+  }, [docs, links, model, autoTiers])
   const visibleDocs = useMemo(() => filterDocs(docs, query, selectedTags), [docs, query, selectedTags])
   const tagCounts = useMemo(() => getTagCounts(docs), [docs])
   const filtering = query.trim() !== '' || selectedTags.length > 0
@@ -67,10 +106,6 @@ function Workspace() {
   const clearFilters = useCallback(() => {
     setQuery('')
     setSelectedTags([])
-  }, [])
-  const openFromGraph = useCallback((id: string) => {
-    setSelectedId(id)
-    setView('docs')
   }, [])
   const { notify } = store
   const receiveFiles = useCallback(
@@ -98,6 +133,66 @@ function Workspace() {
     window.history.replaceState(null, '', window.location.pathname)
     queueMicrotask(() => setLoginError(reason))
   }, [])
+
+  // 열린 문서의 태그가 바뀌어 그 팩에서 빠졌으면 대표 팩의 카드로 돌아갑니다.
+  const openPlace = open && splitKey(open.key)
+  const openLook = openPlace && looks.get(openPlace.docId)
+  const openKey =
+    !openLook || !openPlace
+      ? null
+      : openPlace.tag !== '' && model.packs.get(openPlace.tag)?.includes(openLook.doc)
+        ? open.key
+        : homeKey(model, openPlace.docId)
+
+  const openCard = (key: string) => {
+    setSelectedId(splitKey(key).docId)
+    setOpen({ key, origin: null, closing: false })
+  }
+  /** 목록, 관련 문서, 그래프에서 엽니다. 지금 보기에서 바로 열립니다. */
+  const openDoc = (id: string) => {
+    if (view === 'packs') {
+      setNav(navTo(model, id))
+      openCard(homeKey(model, id))
+      return
+    }
+    setSelectedId(id)
+    setOpen({ key: homeKey(model, id), origin: graphView.current?.originOf(id) ?? null, closing: false })
+    setPeekId(null)
+  }
+  const closeDoc = useCallback(() => setOpen((now) => now && { ...now, closing: true }), [])
+  const finishClosing = () => {
+    const key = openKey
+    const inside = stage.current?.contains(document.activeElement) || document.activeElement === document.body
+    setOpen(null)
+    if (key === null || !inside) return
+    // 카드가 다시 보인 뒤에 초점을 돌려줍니다.
+    requestAnimationFrame(() => {
+      if (view === 'packs') packView.current?.focus(key)
+      else graphView.current?.focus(splitKey(key).docId)
+    })
+  }
+  const changeView = (next: View) => {
+    setView(next)
+    setOpen(null)
+    setPeekId(null)
+  }
+
+  // Esc는 문서, 카드팩, 큰 팩의 순서로 닫습니다. 이름 바꾸기와 창은 각자 먼저 처리합니다.
+  const busy = pendingFiles !== null || store.topicRequest !== null
+  useEffect(() => {
+    if (busy) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      const target = event.target as Element
+      if (openKey !== null) closeDoc()
+      else if (view === 'packs' && !isTop(nav) && !target.closest('input, [role=menu]')) setNav(parentOf(nav))
+      else return
+      event.preventDefault()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [busy, openKey, closeDoc, view, nav])
+
   const pickFiles = useCallback(() => fileInput.current?.click(), [])
 
   if (store.status !== 'ready') {
@@ -114,15 +209,13 @@ function Workspace() {
   }
 
   return (
+    <PreviewContext value={store.loadPreview}>
     <div className="flex h-full flex-col bg-bg">
       <TopBar
         view={view}
-        onViewChange={setView}
+        onViewChange={changeView}
         leftOpen={leftOpen}
-        rightOpen={rightOpen}
-        hasRightPanel={view === 'docs' && currentDoc !== undefined}
         onToggleLeft={() => setLeftOpen((v) => !v)}
-        onToggleRight={() => setRightOpen((v) => !v)}
         onAdd={pickFiles}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -142,48 +235,100 @@ function Workspace() {
             onToggleTag={toggleTag}
             onClearFilters={clearFilters}
             selectedId={currentDoc?.id}
-            onSelect={setSelectedId}
+            onSelect={openDoc}
+            onPeek={view === 'graph' ? setPeekId : undefined}
             className="max-md:absolute max-md:inset-y-12 max-md:bottom-7 max-md:z-20 max-md:shadow-none"
           />
         )}
 
-        <main className="relative min-w-0 flex-1">
+        <section ref={stage} aria-label="가운데 칸" className="relative isolate min-w-0 flex-1 overflow-hidden">
+          {/* 문서를 열면 뒤의 카드와 점은 누르거나 초점을 줄 수 없습니다. */}
+          <div inert={openKey !== null} className="absolute inset-0">
           {!currentDoc ? (
             <EmptyLibrary onAdd={pickFiles} />
-          ) : view === 'docs' ? (
-            <Reader
-              key={currentDoc.id}
-              doc={currentDoc}
-              onLoadPages={store.loadPages}
-              onOpenOriginal={store.openOriginal}
+          ) : view === 'packs' ? (
+            <PackView
+              ref={packView}
+              model={model}
+              looks={looks}
+              matched={matchedIds}
+              nav={nav}
+              onNav={setNav}
+              showAll={showAll}
+              onToggleShowAll={() => setShowAll((v) => !v)}
+              openKey={openKey}
+              onOpen={openCard}
+              onRename={store.renamePack}
+              onRecolor={store.recolorPack}
             />
           ) : (
             <GraphView
+              ref={graphView}
               docs={docs}
               links={links}
               layout={layout}
               theme={theme}
               currentId={currentDoc.id}
               matchedIds={matchedIds}
-              onOpen={openFromGraph}
+              onOpen={openDoc}
+              looks={looks}
+              peekId={peekId}
+              onPeek={setPeekId}
+              docOpen={openKey !== null}
             />
           )}
-        </main>
+          </div>
+          {open && openKey !== null && openLook && (
+            <DocumentSheet
+              look={openLook}
+              here={splitKey(openKey).tag}
+              stage={stage}
+              origin={(closing) =>
+                view === 'packs'
+                  ? (packView.current?.originOf(openKey) ?? null)
+                  : closing
+                    ? (graphView.current?.nodeOf(openLook.doc.id) ?? null)
+                    : open.origin
+              }
+              closing={open.closing}
+              onClose={closeDoc}
+              onClosed={finishClosing}
+              onCover={(covered) => packView.current?.hide(covered ? openKey : null)}
+              onLoadPages={store.loadPages}
+              onOpenOriginal={store.openOriginal}
+            >
+              <InfoPanel
+                key={openLook.doc.id}
+                doc={openLook.doc}
+                related={related}
+                onSelect={openDoc}
+                onRemoveTag={(name) => store.removeTag(openLook.doc.id, name)}
+                onAddTags={(raw) => store.addTags(openLook.doc.id, raw)}
+                packs={{
+                  autoTier: autoTiers.get(openLook.doc.id) ?? 4,
+                  score: scores.get(openLook.doc.id) ?? 0,
+                  rank: [...scores.values()].filter((n) => n > (scores.get(openLook.doc.id) ?? 0)).length + 1,
+                  docCount: docs.length,
+                  packs: openLook.doc.tags.map((t) => t.name).filter((name) => model.packs.has(name)),
+                  home: openLook.home,
+                  why: model.homes.get(openLook.doc.id)?.why,
+                }}
+                onPickTier={(tier) => store.pickTier(openLook.doc.id, tier)}
+                onPickHome={(name) => store.pickHome(openLook.doc.id, name)}
+                onClose={closeDoc}
+              />
+            </DocumentSheet>
+          )}
+        </section>
 
-        {currentDoc && view === 'docs' && rightOpen && (
-          <InfoPanel
-            key={currentDoc.id}
-            doc={currentDoc}
-            related={related}
-            onSelect={setSelectedId}
-            onRemoveTag={(name) => store.removeTag(currentDoc.id, name)}
-            onAddTags={(raw) => store.addTags(currentDoc.id, raw)}
-            className="max-lg:hidden"
-          />
-        )}
       </div>
 
-      <StatusBar docCount={docs.length} linkCount={links.length} analysis={store.analysis} />
+      <StatusBar
+        docCount={docs.length}
+        linkCount={links.length}
+        packs={view === 'packs' ? { big: model.groups.length, card: model.packs.size } : undefined}
+        analysis={store.analysis}
+      />
 
       <input
         ref={fileInput}
@@ -208,7 +353,8 @@ function Workspace() {
       {store.topicRequest && !pendingFiles && (
         <TopicDialog request={store.topicRequest} onChoose={store.chooseTopics} />
       )}
-      <DropOverlay onDrop={receiveDrop} disabled={pendingFiles !== null || store.topicRequest !== null} />
+      <DropOverlay onDrop={receiveDrop} disabled={busy} />
     </div>
+    </PreviewContext>
   )
 }

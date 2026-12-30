@@ -1,21 +1,17 @@
-import { PanelLeft, PanelRight, Plus } from 'lucide-react'
+import { PanelLeft, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { AccountMenu } from '@/components/AccountMenu'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import type { Theme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 
-export type View = 'docs' | 'graph'
+export type View = 'packs' | 'graph'
 
 interface Props {
   view: View
   onViewChange: (view: View) => void
   leftOpen: boolean
-  rightOpen: boolean
-  /** 문서가 없으면 오른쪽 패널도 없습니다. */
-  hasRightPanel: boolean
   onToggleLeft: () => void
-  onToggleRight: () => void
   onAdd: () => void
   theme: Theme
   onToggleTheme: () => void
@@ -25,7 +21,7 @@ interface Props {
 }
 
 const VIEWS: { id: View; label: string }[] = [
-  { id: 'docs', label: '문서' },
+  { id: 'packs', label: '카드팩' },
   { id: 'graph', label: '그래프' },
 ]
 
@@ -33,10 +29,7 @@ export function TopBar({
   view,
   onViewChange,
   leftOpen,
-  rightOpen,
-  hasRightPanel,
   onToggleLeft,
-  onToggleRight,
   onAdd,
   theme,
   onToggleTheme,
@@ -92,17 +85,6 @@ export function TopBar({
           문서 넣기
         </Button>
         {email !== null && <AccountMenu email={email} onLogout={onLogout} />}
-        {hasRightPanel && (
-          <Button
-            variant="ghost"
-            className={iconButton}
-            onClick={onToggleRight}
-            aria-label={rightOpen ? '오른쪽 패널 접기' : '오른쪽 패널 펼치기'}
-            aria-expanded={rightOpen}
-          >
-            <PanelRight aria-hidden />
-          </Button>
-        )}
       </div>
     </header>
   )

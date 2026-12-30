@@ -2,38 +2,20 @@ import { useCallback, useEffect, useState, useSyncExternalStore, type ReactNode 
 import { MarkdownBody } from '@/components/MarkdownBody'
 import type { Doc } from '@/lib/documents/types'
 import { DriveError } from '@/lib/drive/client'
+import { cn } from '@/lib/utils'
 
 const noSubscription = () => () => {}
 
-interface Props {
+interface LoadPages {
   doc: Doc
   onLoadPages: (docId: string) => Promise<void>
-  onOpenOriginal: (doc: Pick<Doc, 'id' | 'file' | 'driveFileId'>) => Promise<string>
 }
 
-/** 문서가 바뀌면 새로 만듭니다. (App에서 key로 문서 번호를 줍니다) */
-export function Reader({ doc, onLoadPages, onOpenOriginal }: Props) {
-  if (doc.type === 'md') {
-    return (
-      <div className="thin-scroll h-full overflow-y-auto">
-        <article className="mx-auto max-w-[720px] px-10 py-12">
-          <h2 className="mb-6 text-[30px] leading-tight font-bold text-pretty">{doc.title}</h2>
-          <MarkdownPages doc={doc} onLoadPages={onLoadPages} />
-        </article>
-      </div>
-    )
-  }
-
-  return (
-    <article className="flex h-full flex-col gap-4 px-6 py-6">
-      <h2 className="text-2xl leading-tight font-bold text-pretty">{doc.title}</h2>
-      {doc.status === 'no_text' && (
-        <Note>글자를 읽을 수 없는 문서입니다. 제목과 직접 붙인 태그로만 찾을 수 있습니다</Note>
-      )}
-      <Original doc={doc} onOpenOriginal={onOpenOriginal} />
-    </article>
-  )
-}
+export const ScanNote = () => (
+  <div className="mx-auto w-full max-w-[600px] px-4 pt-4">
+    <Note>글자를 읽을 수 없는 문서입니다. 제목과 직접 붙인 태그로만 찾을 수 있습니다</Note>
+  </div>
+)
 
 function Note({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
@@ -75,7 +57,7 @@ function useLoad(ready: boolean, load: () => Promise<void>) {
   return { error, retry }
 }
 
-function MarkdownPages({ doc, onLoadPages }: Pick<Props, 'doc' | 'onLoadPages'>) {
+export function MarkdownPages({ doc, onLoadPages }: LoadPages) {
   const missing = doc.unsaved === true && doc.pages.length === 0
   const load = useCallback(() => onLoadPages(doc.id), [doc.id, onLoadPages])
   const { error, retry } = useLoad(doc.pages.length > 0 || missing, load)
@@ -98,7 +80,15 @@ const LoadFailed = ({ onRetry }: { onRetry: () => void }) => (
   </Note>
 )
 
-function Original({ doc, onOpenOriginal }: Pick<Props, 'doc' | 'onOpenOriginal'>) {
+interface OriginalProps {
+  doc: Doc
+  /** 다 커진 뒤에만 원본을 겹칩니다. 여는 움직임이 원본을 기다리지 않습니다. */
+  opened: boolean
+  onOpenOriginal: (doc: Pick<Doc, 'id' | 'file' | 'driveFileId'>) => Promise<string>
+}
+
+/** 첫 쪽 그림 위에 원본을 겹칩니다. 문서가 바뀌면 새로 만듭니다. */
+export function PdfOriginal({ doc, opened, onOpenOriginal }: OriginalProps) {
   const [address, setAddress] = useState(doc.file)
   const missing = !doc.file && !doc.driveFileId
   const { file, id, driveFileId } = doc
@@ -107,28 +97,37 @@ function Original({ doc, onOpenOriginal }: Pick<Props, 'doc' | 'onOpenOriginal'>
     [file, id, driveFileId, onOpenOriginal],
   )
   const { error, retry } = useLoad(address !== '' || missing, load)
+  if (!opened) return null
 
-  if (missing) return <Note>{UNSAVED}</Note>
-  if (address) return <PdfView title={doc.title} address={address} />
-  if (!error) return <Loading />
-  if (error instanceof DriveError && error.reason === 'disconnected') {
-    return (
-      <Note
-        action={
-          <a href="/api/auth/login" className={ACTION}>
-            구글로 로그인
-          </a>
-        }
-      >
-        구글 드라이브 연결이 끊겼습니다. 원본을 열려면 다시 로그인해 주세요
-      </Note>
-    )
-  }
-  return <LoadFailed onRetry={retry} />
+  if (!missing && address) return <PdfView title={doc.title} address={address} />
+  return (
+    <div className="absolute inset-x-0 top-0 mx-auto w-full max-w-[600px] p-4">
+      {missing ? (
+        <Note>{UNSAVED}</Note>
+      ) : !error ? (
+        <p role="status" className="mx-auto w-max rounded-md border border-line bg-raise px-3 py-2 text-xs text-sub">
+          원본을 불러오는 중입니다
+        </p>
+      ) : error instanceof DriveError && error.reason === 'disconnected' ? (
+        <Note
+          action={
+            <a href="/api/auth/login" className={ACTION}>
+              구글로 로그인
+            </a>
+          }
+        >
+          구글 드라이브 연결이 끊겼습니다. 원본을 열려면 다시 로그인해 주세요
+        </Note>
+      ) : (
+        <LoadFailed onRetry={retry} />
+      )}
+    </div>
+  )
 }
 
 /** 브라우저에 들어 있는 PDF 보기 기능으로 원본을 그대로 보여 줍니다. */
 function PdfView({ title, address }: { title: string; address: string }) {
+  const [loaded, setLoaded] = useState(false)
   const canShow = useSyncExternalStore(
     noSubscription,
     () => navigator.pdfViewerEnabled !== false,
@@ -137,19 +136,26 @@ function PdfView({ title, address }: { title: string; address: string }) {
 
   if (!canShow) {
     return (
-      <p className="text-[13px] leading-relaxed text-sub">
-        이 브라우저에서는 PDF를 바로 볼 수 없습니다.{' '}
-        <a href={address} target="_blank" rel="noreferrer" className="text-accent-text underline">
-          새 탭에서 열기
-        </a>
-      </p>
+      <div className="absolute inset-x-0 top-0 mx-auto w-full max-w-[600px] p-4">
+        <Note
+          action={
+            <a href={address} target="_blank" rel="noreferrer" className={ACTION}>
+              새 탭에서 열기
+            </a>
+          }
+        >
+          이 브라우저에서는 PDF를 바로 볼 수 없습니다
+        </Note>
+      </div>
     )
   }
   return (
     <iframe
-      src={address}
+      // 옆의 쪽 목록은 접고 본문부터 보여 줍니다.
+      src={`${address}#navpanes=0`}
       title={`${title} PDF`}
-      className="min-h-0 w-full flex-1 rounded-sm border border-line bg-paper"
+      onLoad={() => setLoaded(true)}
+      className={cn('absolute inset-0 size-full transition-opacity duration-200', loaded ? 'bg-desk' : 'opacity-0')}
     />
   )
 }

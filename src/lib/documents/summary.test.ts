@@ -7,6 +7,8 @@ describe('한 줄 설명', () => {
     expect(firstSentence(['', '  ', '- 둘째 쪽부터 글이 있다'])).toBe('둘째 쪽부터 글이 있다')
     expect(firstSentence(['# 제목뿐'])).toBe('제목뿐')
     expect(firstSentence([''])).toBe('')
+    // PDF는 제목이 본문의 첫 줄로 이어져 나옵니다.
+    expect(firstSentence(['회귀 요약 기울기는 변화량이다. 끝'], 'done', '회귀 요약')).toBe('기울기는 변화량이다.')
   })
 
   it('길면 말줄임표를 붙여 40자로 줄이고, 스캔 문서는 정한 문구를 쓴다', () => {

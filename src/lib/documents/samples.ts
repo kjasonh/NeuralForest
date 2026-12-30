@@ -42,7 +42,7 @@ export function loadSamples(): Promise<Doc[]> {
         pages,
         pageCount: pages.length,
         excerpt: excerptOf(type, pages),
-        summary: firstSentence(pages, status),
+        summary: firstSentence(pages, status, sample.title),
         home: null,
         tierPick: null,
         hasPreview: type === 'pdf',

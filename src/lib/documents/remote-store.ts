@@ -6,7 +6,7 @@ import { createPreviewUrls, SaveError, type DocumentStore, type SaveInput, type 
 import type { Doc, Tag } from './types'
 
 /*
- * 로그인한 사람의 보관함입니다. 글자와 태그는 우리 서버에, 원본은 드라이브에 저장합니다. (ST-02, ST-03)
+ * 로그인한 사람의 보관함입니다. 글자, 태그, 한 줄 설명, 첫 쪽 그림은 우리 서버에, 원본은 드라이브에 저장합니다. (ST-02, ST-03)
  * 서버에 저장한 뒤에 화면의 목록을 고칩니다.
  */
 

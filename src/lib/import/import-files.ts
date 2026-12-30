@@ -188,7 +188,7 @@ async function finishWithRules(store: DocumentStore, { id, title, pages }: Pick<
   const names = matchRuleTags(title, pages, await knownTags(store))
   await store.saveAnalysis(
     id,
-    { pages, status: 'done', summary: firstSentence(pages) },
+    { pages, status: 'done', summary: firstSentence(pages, 'done', title) },
     names.map((name) => ({ name, source: 'rule' })),
   )
 }
@@ -220,7 +220,7 @@ export async function analyzeWithAi(
         if ('tags' in attempt) {
           await store.saveAnalysis(
             id,
-            { pages: doc.pages, status: 'done', summary: attempt.summary ?? firstSentence(doc.pages) },
+            { pages: doc.pages, status: 'done', summary: attempt.summary ?? firstSentence(doc.pages, 'done', doc.title) },
             attempt.tags.map((name) => ({ name, source: 'ai' })),
           )
         } else {

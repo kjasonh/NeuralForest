@@ -106,7 +106,7 @@ export function AddDialog({ files, availability, persistent, onClose, onImport }
           </div>
           {persistent && (
             <p className="mt-4 text-xs leading-relaxed text-sub">
-              뽑은 글자와 태그는 서버에, 원본은 내 구글 드라이브에 저장됩니다.
+              뽑은 글자, 태그, 한 줄 설명, PDF 첫 쪽 그림은 서버에, 원본은 내 구글 드라이브에 저장됩니다.
             </p>
           )}
         </Dialog.Popup>

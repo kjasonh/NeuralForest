@@ -17,6 +17,8 @@ interface Props {
   onClearFilters: () => void
   selectedId: string | undefined
   onSelect: (id: string) => void
+  /** 목록의 문서에 마우스를 올렸을 때. 그래프가 그 문서의 연결을 보여 줍니다. */
+  onPeek?: (id: string | null) => void
   className?: string
 }
 
@@ -31,6 +33,7 @@ export function FindPanel({
   onClearFilters,
   selectedId,
   onSelect,
+  onPeek,
   className,
 }: Props) {
   const [expanded, setExpanded] = useState(false)
@@ -109,6 +112,8 @@ export function FindPanel({
               <button
                 type="button"
                 onClick={() => onSelect(doc.id)}
+                onPointerEnter={() => onPeek?.(doc.id)}
+                onPointerLeave={() => onPeek?.(null)}
                 aria-current={active ? 'true' : undefined}
                 className={cn(
                   'flex w-full gap-3 rounded-md px-2 py-1.5 text-left transition-colors',
