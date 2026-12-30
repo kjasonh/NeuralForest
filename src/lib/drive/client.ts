@@ -1,0 +1,67 @@
+/*
+ * 브라우저와 구글 드라이브가 직접 주고받습니다. 원본은 우리 서버를 거치지 않습니다. (PRD 7-7)
+ */
+
+export class DriveError extends Error {
+  constructor(readonly reason: 'disconnected' | 'failed') {
+    super(reason)
+  }
+}
+
+let token: { value: string; expiresAt: number } | null = null
+
+async function accessToken(): Promise<string> {
+  // 쓰는 도중에 끝나지 않도록 1분 일찍 새로 받습니다.
+  if (token && token.expiresAt - 60_000 > Date.now()) return token.value
+  const response = await fetch('/api/drive/token', { method: 'POST' })
+  if (response.status === 409) throw new DriveError('disconnected')
+  if (!response.ok) throw new DriveError('failed')
+  const body = (await response.json()) as { accessToken: string; expiresIn: number }
+  token = { value: body.accessToken, expiresAt: Date.now() + body.expiresIn * 1000 }
+  return token.value
+}
+
+export const forgetToken = () => {
+  token = null
+}
+
+async function call(url: string, init: RequestInit = {}): Promise<Response> {
+  const response = await fetch(url, {
+    ...init,
+    headers: { ...init.headers, authorization: `Bearer ${await accessToken()}` },
+  })
+  if (response.status === 401) {
+    forgetToken()
+    throw new DriveError('disconnected')
+  }
+  if (!response.ok) throw new DriveError('failed')
+  return response
+}
+
+const FILES = 'https://www.googleapis.com/drive/v3/files'
+
+/** 원본을 올리고 드라이브 파일 번호를 돌려줍니다. */
+export async function uploadOriginal(name: string, mimeType: string, content: Blob): Promise<string> {
+  const start = await call('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': mimeType },
+    body: JSON.stringify({ name, mimeType }),
+  })
+  const target = start.headers.get('location')
+  if (!target) throw new DriveError('failed')
+  const done = await call(target, { method: 'PUT', body: content })
+  return ((await done.json()) as { id: string }).id
+}
+
+export async function downloadOriginal(fileId: string): Promise<Blob> {
+  return (await call(`${FILES}/${encodeURIComponent(fileId)}?alt=media`)).blob()
+}
+
+/** 완전히 지우지 않고 휴지통으로 옮깁니다. (ST-05) */
+export async function trashOriginal(fileId: string): Promise<void> {
+  await call(`${FILES}/${encodeURIComponent(fileId)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ trashed: true }),
+  })
+}
