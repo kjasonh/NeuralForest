@@ -9,7 +9,7 @@ import { seal, unseal } from './session'
 
 const client = { id: 'client-id', secret: 'client-secret' }
 const attempt = { state: 's', nonce: 'n', verifier: 'v' }
-const SCOPE = 'openid email https://www.googleapis.com/auth/drive.file'
+const SCOPE = 'openid email profile https://www.googleapis.com/auth/drive.file'
 const google = vi.fn<typeof fetch>()
 let keys: ReturnType<typeof createLocalJWKSet>
 let sign: (claims?: Record<string, unknown>, audience?: string) => Promise<string>
@@ -80,6 +80,18 @@ describe('구글 로그인', () => {
       email: 'me@example.com',
       refreshToken: 'r',
     })
+  })
+
+  it('프로필 사진은 구글의 https 주소만 받는다', async () => {
+    const picture = async (value: unknown) => {
+      const result = await finish({ id_token: await sign({ picture: value }), scope: SCOPE, refresh_token: 'r' })
+      return 'error' in result ? result.error : result.picture
+    }
+    const good = 'https://lh3.googleusercontent.com/a/me=s96-c'
+    expect(await picture(good)).toBe(good)
+    for (const bad of ['http://lh3.googleusercontent.com/a', 'https://evil.example/a', 'https://evilgoogleusercontent.com/a', 'javascript:1', '', 1]) {
+      expect(await picture(bad)).toBeUndefined()
+    }
   })
 
   it('다른 앱의 토큰, 다른 로그인의 토큰, 가짜 토큰은 거절한다', async () => {

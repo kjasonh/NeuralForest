@@ -227,6 +227,7 @@ function Workspace() {
         theme={theme}
         onToggleTheme={toggleTheme}
         email={store.email}
+        picture={store.picture}
         onLogout={store.logout}
         onDeleteAccount={() => setDeleting('account')}
       />

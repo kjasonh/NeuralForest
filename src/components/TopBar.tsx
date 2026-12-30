@@ -17,6 +17,8 @@ interface Props {
   onToggleTheme: () => void
   /** 로그인한 사람의 이메일. 샘플을 보고 있으면 null입니다. */
   email: string | null
+  /** 구글 프로필 사진 주소 */
+  picture: string | null
   onLogout: () => void
   onDeleteAccount: () => void
 }
@@ -35,6 +37,7 @@ export function TopBar({
   theme,
   onToggleTheme,
   email,
+  picture,
   onLogout,
   onDeleteAccount,
 }: Props) {
@@ -91,7 +94,7 @@ export function TopBar({
           <Plus aria-hidden />
           문서 넣기
         </Button>
-        {email !== null && <AccountMenu email={email} onLogout={onLogout} onDelete={onDeleteAccount} />}
+        {email !== null && <AccountMenu email={email} picture={picture} onLogout={onLogout} onDelete={onDeleteAccount} />}
       </div>
     </header>
   )

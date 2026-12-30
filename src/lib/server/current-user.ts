@@ -7,6 +7,7 @@ import { readCookie } from './session'
 export interface CurrentUser {
   id: string
   email: string
+  picture: string | null
   library: Library
 }
 
@@ -16,5 +17,5 @@ export async function currentUser(request: NextRequest): Promise<CurrentUser | n
   if (!session) return null
   const query = database()
   const email = await userEmail(query, session.userId)
-  return email === null ? null : { id: session.userId, email, library: createLibrary(query, session.userId) }
+  return email === null ? null : { id: session.userId, email, picture: session.picture ?? null, library: createLibrary(query, session.userId) }
 }
