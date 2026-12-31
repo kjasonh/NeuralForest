@@ -257,7 +257,7 @@ export function DocumentSheet({
             {isPdf ? (
               <div className="flex h-full flex-col">
                 {doc.status === 'no_text' && <ScanNote />}
-                <div className="relative min-h-0 flex-1">
+                <div data-pdf className="relative min-h-0 flex-1 bg-desk [&:not(:fullscreen)]:bg-transparent">
                   <div key={doc.id} ref={page} className="relative mx-auto mt-7 w-full max-w-[600px]">
                     <div className={swap}>
                       <Picture doc={doc} />

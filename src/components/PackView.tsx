@@ -80,7 +80,7 @@ export function PackView({ ref, model, looks, matched, nav, onNav, showAll, onTo
     )
   }, [model, matched])
   const lookOf = useCallback((box: PackBox) => boxLooks.get(box.id)!, [boxLooks])
-  const ties = useMemo(() => groupTies(model.ties, model.groupOf), [model])
+  const ties = useMemo(() => groupTies(model.packs, model.groupOf), [model])
 
   const box = boxAt(nav, model)
   const look = box && boxLooks.get(box.id)

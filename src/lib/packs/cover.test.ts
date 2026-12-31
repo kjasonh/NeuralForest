@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { BOX_SIZE, layoutName, pickTree, placeCovers, textWidth, treeArt, treeStage, TREES } from './cover'
-import { boxesOf, boxName, groupTies } from './shelf'
+import { boxesOf, boxName, groupTies, starsOf } from './shelf'
 import type { BigPack, Cover } from './types'
 
 const tags = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `태그${i + from}`)
@@ -79,10 +79,39 @@ describe('이름', () => {
   })
 })
 
-it('큰 팩끼리의 선은 하나로 합친다', () => {
+it('큰 팩끼리 함께 든 문서는 한 번만 센다', () => {
   const [one, two] = [group([], null, 'one'), group([], null, 'two')]
   const of = new Map([['가', one], ['나', one], ['다', two]])
-  const ties = groupTies([{ a: '가', b: '다', count: 2 }, { a: '나', b: '다', count: 3 }, { a: '가', b: '나', count: 9 }], of)
-  expect(ties.get('one')).toEqual(new Map([['two', 5]]))
-  expect(ties.get('two')).toEqual(new Map([['one', 5]]))
+  const docs = (...ids: string[]) => ids.map((id) => ({ id }))
+  // 1번은 one의 카드팩 두 개와 two에 모두 들었습니다. 3번은 one 안에서만 겹칩니다.
+  const ties = groupTies(new Map([['가', docs('1', '2', '3')], ['나', docs('1', '3')], ['다', docs('1', '2', '4')]]), of)
+  expect(ties.get('one')).toEqual(new Map([['two', 2]]))
+  expect(ties.get('two')).toEqual(new Map([['one', 2]]))
+})
+
+describe('상자의 별', () => {
+  const stars = (...totals: number[]) => {
+    const all = starsOf(new Map(totals.map((n, i) => [`${i}`, new Map([['x', n]])])), totals.length)
+    return totals.map((_, i) => all.get(`${i}`) ?? 0)
+  }
+
+  it('평균보다 뚜렷하게 많이 겹치는 상자에만 붙는다', () => {
+    expect(stars(20, 20, 20, 20)).toEqual([0, 0, 0, 0])
+    expect(stars(30, 18, 16, 16)).toEqual([1, 0, 0, 0])
+    expect(stars(4, 0, 0, 0)).toEqual([0, 0, 0, 0])
+    expect(starsOf(new Map(), 0).size).toBe(0)
+  })
+
+  it('문서가 열 배로 늘어도 별은 그대로다', () => {
+    expect(stars(300, 180, 160, 160)).toEqual(stars(30, 18, 16, 16))
+  })
+
+  it('로그로 늘고 세 개에서 멈춘다', () => {
+    // 평균이 10이라 12.5, 18.75, 28.125에서 하나씩 늘어납니다.
+    expect(stars(12, 8, 10, 10)).toEqual([0, 0, 0, 0])
+    expect(stars(13, 7, 10, 10)[0]).toBe(1)
+    expect(stars(19, 1, 10, 10)[0]).toBe(2)
+    expect(stars(29, 1, 5, 5)[0]).toBe(3)
+    expect(stars(5000, 1, 1, 1, 1, 1, 1, 1, 1, 1)[0]).toBe(3)
+  })
 })

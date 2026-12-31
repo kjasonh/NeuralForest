@@ -192,7 +192,6 @@ describe('화면에 그릴 모양', () => {
     expect([...model.packs.keys()].sort()).toEqual(['실험설계', '통계'])
     expect(model.groups[0].tags).toEqual(['통계', '실험설계'])
     expect(model.loose.map((d) => d.id)).toContain('doc-2')
-    expect(model.ties).toEqual([{ a: '통계', b: '실험설계', count: 2 }])
   })
 
   it('저장한 대표가 팩이 아니면 다른 팩을 대신 쓴다', () => {
