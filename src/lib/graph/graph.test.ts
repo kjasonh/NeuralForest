@@ -5,6 +5,7 @@ import type { Doc } from '@/lib/documents/types'
 import { bigPacks, buildPackModel } from '@/lib/packs/rules'
 import { bundlesOf, createIndex, docNode, goBack, linesOf, MAX_LINES, MAX_POINTS, moveTo, prune, startAt, unfold, type Explore } from './explore'
 import { createSceneLayout, hull } from './layout'
+import { boxOf, overlaps, placeNames } from './names'
 import { nextNodeId } from './navigate'
 
 const doc = (id: string, ...names: string[]) =>
@@ -119,5 +120,52 @@ describe('키보드로 점 옮기기', () => {
     for (let i = 0; i < nodes.length; i++) seen.add((id = nextNodeId(nodes, id, 'PageDown')!))
     expect(seen.size).toBe(4)
     expect(nextNodeId(nodes, 'a', 'PageUp')).toBe('d')
+  })
+})
+
+describe('점 크기 (OP-04)', () => {
+  it('문서가 적으면 이어진 문서 7개를 가장 큰 점으로 본다', () => {
+    for (const d of samples) expect(small.weight(d.id)).toBeCloseTo(Math.min(1, small.degree(d.id) / 7))
+  })
+
+  it('문서가 많아도 이어진 문서가 많은 점이 더 크다', () => {
+    // i번 문서에 태그를 1~4개 붙여 이어진 수를 다르게 합니다.
+    const mixed = indexOf(Array.from({ length: 1000 }, (_, i) => doc(`m${i}`, ...Array.from({ length: 1 + (i % 4) }, (_, n) => `t${(i * (n + 3) + n * 11) % 40}`))))
+    const ids = [...mixed.docs.keys()].sort((a, b) => mixed.degree(a) - mixed.degree(b))
+    const [low, high] = [mixed.weight(ids[100]), mixed.weight(ids[900])]
+    expect(mixed.degree(ids[0])).toBeGreaterThan(7)
+    expect(high - low).toBeGreaterThan(0.3)
+    expect(ids.every((id, i) => i === 0 || mixed.weight(id) >= mixed.weight(ids[i - 1]))).toBe(true)
+    expect(mixed.weight(ids.at(-1)!)).toBe(1)
+  })
+})
+
+describe('제목 모두 보기 (OP-04)', () => {
+  const titled = indexOf(many.map((d, i) => ({ ...d, title: `통계 자료 ${i + 1}: 개념과 예시` })))
+  const scene = createSceneLayout().arrange(titled, startAt(titled, { tag: 't3' }))
+  const place = (k: number, all = true) =>
+    placeNames({ scene, index: titled, k, hot: null, center: null, neighbors: new Map(), all, matched: null })
+
+  it('제목이 다른 점이나 이름을 가리지 않는다', () => {
+    const { names, wanted, placed } = place(1)
+    const titles = names.filter((n) => n.kind === 'title')
+    expect(titles).toHaveLength(placed)
+    expect(placed).toBeGreaterThan(5)
+    expect(placed).toBeLessThanOrEqual(wanted)
+    for (const title of titles) {
+      const box = boxOf(title)
+      expect(names.some((other) => other !== title && overlaps(box, boxOf(other)))).toBe(false)
+      const dots = scene.nodes.filter((n) => n.key !== title.key)
+      expect(dots.some((n) => overlaps(box, { left: n.x - n.radius, top: n.y - n.radius, right: n.x + n.radius, bottom: n.y + n.radius }))).toBe(false)
+    }
+  })
+
+  it('켜면 끌 때보다 제목이 많이 보인다', () => {
+    expect(place(1).placed).toBeGreaterThan(place(1, false).placed)
+  })
+
+  it('확대하면 모든 제목이 보인다', () => {
+    const { wanted, placed } = place(4)
+    expect(placed).toBe(wanted)
   })
 })
