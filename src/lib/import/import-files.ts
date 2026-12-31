@@ -347,12 +347,13 @@ export async function applyTopics(store: DocumentStore, topics: string[], docIds
   for (const doc of await store.list()) {
     if (!docIds.includes(doc.id) || doc.status !== 'done') continue
     const room = MAX_AUTO_TAGS - doc.tags.filter((t) => t.source !== 'manual').length
+    if (room <= 0) continue
     const attached = new Set(doc.tags.map((t) => t.name))
     const names = matchRuleTags(
       doc.title,
-      doc.pages,
+      await store.loadPages(doc.id),
       topics.filter((name) => !attached.has(name)),
-      Math.max(room, 0),
+      room,
     )
     if (names.length === 0) continue
     await store.addTags(

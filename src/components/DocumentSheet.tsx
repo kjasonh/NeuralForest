@@ -55,7 +55,10 @@ export function DocumentSheet({
   const { doc } = look
   const isPdf = doc.type === 'pdf'
   const veil = useRef<HTMLDivElement>(null)
-  const clip = useRef<HTMLElement>(null)
+  /** 카드에서 문서로 커지는 둥근 창 */
+  const shape = useRef<HTMLElement>(null)
+  /** 창 안의 내용. 창이 움직여도 제자리에 있습니다. */
+  const clip = useRef<HTMLDivElement>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const page = useRef<HTMLDivElement>(null)
   const side = useRef<HTMLDivElement>(null)
@@ -75,7 +78,7 @@ export function DocumentSheet({
 
   useLayoutEffect(() => {
     const area = stage.current!
-    const parts = [veil, clip, scroll, page, side, top, low, mini, rim].map((ref) => ref.current)
+    const parts = [veil, shape, clip, scroll, page, side, top, low, mini, rim].map((ref) => ref.current)
     if (parts.some((part) => part === null)) return
     const value = progress.current
     const to = closing ? 0 : 1
@@ -103,7 +106,16 @@ export function DocumentSheet({
       const w = mix(CARD.width * s, W - 2 * MARGIN, q)
       const h = mix(CARD.height * s, H - 2 * MARGIN, q)
       const round = mix(8 * s, 16, q)
-      clip.current!.style.clipPath = `inset(${y}px ${W - x - w}px ${H - y - h}px ${x}px round ${round}px)`
+      // clip-path로 오리면 장면마다 화면만 한 그림을 새로 만들어 그래픽 메모리를 많이 씁니다.
+      const window = shape.current!.style
+      window.transform = `translate(${x}px, ${y}px)`
+      window.width = `${w}px`
+      window.height = `${h}px`
+      window.borderRadius = `${round}px`
+      const inside = clip.current!.style
+      inside.width = `${W}px`
+      inside.height = `${H}px`
+      inside.transform = `translate(${-x}px, ${-y}px)`
 
       const paper = page.current!
       scroll.current!.style.overflowY = done ? (isPdf ? 'hidden' : 'auto') : 'visible'
@@ -147,21 +159,25 @@ export function DocumentSheet({
       const middle = x + (w - PANEL.width * size) / 2
       const fade = (element: HTMLElement) => {
         element.style.opacity = String(clamp(1 - q / 0.15, 0, 1))
-        element.style.visibility = q > 0.16 ? 'hidden' : 'visible'
         return element.style
       }
-      const head = fade(top.current!)
-      head.transform = `translate(${middle}px, ${y + pad}px) scale(${size})`
-      const foot = fade(low.current!)
-      foot.transform = `translate(${middle}px, ${y + h - pad - PANEL.low * size}px) scale(${size})`
-      const small = fade(mini.current!)
-      small.transform = `translate(${mix(x0 + WINDOW.left * s, x, q)}px, ${mix(y0 + WINDOW.top * s, y + 40, q)}px) scale(${s * (1 + 1.6 * q)})`
-      const edge = fade(rim.current!)
-      edge.transform = `translate(${x}px, ${y}px)`
-      edge.width = `${w}px`
-      edge.height = `${h}px`
-      edge.padding = `${RIM * s}px`
-      edge.borderRadius = `${round}px`
+      // 다 사라진 조각은 그리지 않습니다.
+      const gone = q > 0.16
+      for (const part of [top, low, mini, rim]) part.current!.style.display = gone ? 'none' : ''
+      if (!gone) {
+        const head = fade(top.current!)
+        head.transform = `translate(${middle}px, ${y + pad}px) scale(${size})`
+        const foot = fade(low.current!)
+        foot.transform = `translate(${middle}px, ${y + h - pad - PANEL.low * size}px) scale(${size})`
+        const small = fade(mini.current!)
+        small.transform = `translate(${mix(x0 + WINDOW.left * s, x, q)}px, ${mix(y0 + WINDOW.top * s, y + 40, q)}px) scale(${s * (1 + 1.6 * q)})`
+        const edge = fade(rim.current!)
+        edge.transform = `translate(${x}px, ${y}px)`
+        edge.width = `${w}px`
+        edge.height = `${h}px`
+        edge.padding = `${RIM * s}px`
+        edge.borderRadius = `${round}px`
+      }
 
       side.current!.style.opacity = String(clamp((q - 0.42) / 0.45, 0, 1))
       side.current!.style.transform = done ? 'none' : `translateX(${(1 - q) * 36}px)`
@@ -174,7 +190,7 @@ export function DocumentSheet({
       latest.current.onCover(p > 0.0005)
     }
 
-    const moving = [page.current!, side.current!, top.current!, low.current!, mini.current!, rim.current!]
+    const moving = [shape.current!, clip.current!, page.current!, side.current!, top.current!, low.current!, mini.current!, world]
     const lighten = (on: boolean) => {
       for (const part of moving) if (part) part.style.willChange = on ? 'transform, opacity' : ''
     }
@@ -244,52 +260,53 @@ export function DocumentSheet({
     <div className="absolute inset-0 z-[200]">
       <div ref={veil} onClick={onClose} className="absolute inset-0 bg-veil opacity-0" />
       <section
-        ref={clip}
+        ref={shape}
         role="dialog"
         aria-modal="true"
         aria-label={doc.title}
-        className={`absolute inset-0 ${isPdf ? '' : 'bg-card-face'}`}
-        style={{ clipPath: 'inset(50%)' }}
+        className="absolute top-0 left-0 size-0 overflow-clip"
       >
-        <span tabIndex={0} onFocus={() => wrap(true)} />
-        <div className="absolute inset-6 grid grid-cols-[minmax(0,1fr)_min(300px,50%)]">
-          <div ref={scroll} className="thin-scroll relative min-h-0">
-            {isPdf ? (
-              <div className="flex h-full flex-col">
-                {doc.status === 'no_text' && <ScanNote />}
-                <div data-pdf className="relative min-h-0 flex-1 bg-desk [&:not(:fullscreen)]:bg-transparent">
-                  <div key={doc.id} ref={page} className="relative mx-auto mt-7 w-full max-w-[600px]">
-                    <div className={swap}>
-                      <Picture doc={doc} />
+        <div ref={clip} className={`absolute top-0 left-0 ${isPdf ? '' : 'bg-card-face'}`}>
+          <span tabIndex={0} onFocus={() => wrap(true)} />
+          <div className="absolute inset-6 grid grid-cols-[minmax(0,1fr)_min(300px,50%)]">
+            <div ref={scroll} className="thin-scroll relative min-h-0">
+              {isPdf ? (
+                <div className="flex h-full flex-col">
+                  {doc.status === 'no_text' && <ScanNote />}
+                  <div data-pdf className="relative min-h-0 flex-1 bg-desk [&:not(:fullscreen)]:bg-transparent">
+                    <div key={doc.id} ref={page} className="relative mx-auto mt-7 w-full max-w-[600px]">
+                      <div className={swap}>
+                        <Picture doc={doc} />
+                      </div>
                     </div>
+                    <PdfOriginal key={`${doc.id} ${doc.driveFileId}`} doc={doc} opened={opened} onOpenOriginal={onOpenOriginal} />
                   </div>
-                  <PdfOriginal key={`${doc.id} ${doc.driveFileId}`} doc={doc} opened={opened} onOpenOriginal={onOpenOriginal} />
                 </div>
-              </div>
-            ) : (
-              <div key={doc.id} ref={page} className="mx-auto w-full max-w-[680px]">
-                <article className={`px-10 pt-12 pb-20 ${swap}`}>
-                  <h2 className="mb-7 text-[30px] leading-[1.3] font-bold tracking-[-0.03em] text-pretty">{doc.title}</h2>
-                  <MarkdownPages doc={doc} onLoadPages={onLoadPages} />
-                </article>
-              </div>
-            )}
+              ) : (
+                <div key={doc.id} ref={page} className="mx-auto w-full max-w-[680px]">
+                  <article className={`px-10 pt-12 pb-20 ${swap}`}>
+                    <h2 className="mb-7 text-[30px] leading-[1.3] font-bold tracking-[-0.03em] text-pretty">{doc.title}</h2>
+                    <MarkdownPages doc={doc} onLoadPages={onLoadPages} />
+                  </article>
+                </div>
+              )}
+            </div>
+            <div ref={side} className="min-h-0 opacity-0">
+              {children}
+            </div>
           </div>
-          <div ref={side} className="min-h-0 opacity-0">
-            {children}
+          <div ref={mini} aria-hidden className={cn(piece, 'bg-card-face', isPdf && 'hidden')} style={{ width: WINDOW.width, height: WINDOW.height }}>
+            <Excerpt doc={doc} />
           </div>
+          <div ref={top} aria-hidden className={piece} style={{ width: PANEL.width, height: PANEL.top }}>
+            <CardTop title={doc.title} color={look.color} />
+          </div>
+          <div ref={low} aria-hidden className={piece} style={{ width: PANEL.width, height: PANEL.low }}>
+            <CardBottom {...look} here={here} />
+          </div>
+          <div ref={rim} aria-hidden className="card-rim pointer-events-none absolute top-0 left-0" style={frameStyle(look.tier)} />
+          <span tabIndex={0} onFocus={() => wrap(false)} />
         </div>
-        <div ref={mini} aria-hidden className={cn(piece, 'bg-card-face', isPdf && 'hidden')} style={{ width: WINDOW.width, height: WINDOW.height }}>
-          <Excerpt doc={doc} />
-        </div>
-        <div ref={top} aria-hidden className={piece} style={{ width: PANEL.width, height: PANEL.top }}>
-          <CardTop title={doc.title} color={look.color} />
-        </div>
-        <div ref={low} aria-hidden className={piece} style={{ width: PANEL.width, height: PANEL.low }}>
-          <CardBottom {...look} here={here} />
-        </div>
-        <div ref={rim} aria-hidden className="card-rim pointer-events-none absolute top-0 left-0" style={frameStyle(look.tier)} />
-        <span tabIndex={0} onFocus={() => wrap(false)} />
       </section>
     </div>
   )

@@ -62,7 +62,12 @@ export interface ServerLibrary {
   topics: Topics
 }
 
+/** 최근에 연 원본은 이만큼까지 들고 있어 다시 열 때 바로 보입니다. 방금 연 것은 더 커도 남깁니다. */
 const KEEP_OPEN = 5
+const KEEP_BYTES = 60_000_000
+
+/** 화면에 글자를 보여 주는 MD와 분석이 끝나지 않은 문서만 글자를 들고 있습니다. PDF 교재는 글자만 수 MB입니다. */
+const keepsText = ({ type, status }: Pick<Doc, 'type' | 'status'>) => type === 'md' || status === 'analyzing'
 
 /** owner는 첫 쪽 그림을 브라우저에 보관할 때 계정을 나누는 이름이고, received는 이미 받아 둔 보관함입니다. */
 export function createRemoteStore(owner = '', received?: ServerLibrary): DocumentStore {
@@ -83,8 +88,20 @@ export function createRemoteStore(owner = '', received?: ServerLibrary): Documen
   let topics: Topics = { names: [], asked: false }
   /** 아직 서버에 자리가 없는 문서. 그동안 붙인 태그는 저장이 끝날 때 함께 보냅니다. */
   const local = new Set<string>()
-  /** 드라이브에서 받은 원본의 주소. 최근에 연 몇 개만 남깁니다. */
-  const opened = new Map<string, Promise<string>>()
+  /** 드라이브에서 받은 원본의 주소. 최근에 연 순서이고, 받기 전의 크기는 0입니다. */
+  const opened = new Map<string, { address: Promise<string>; size: number }>()
+  const forget = (docId: string) => {
+    void opened.get(docId)?.address.then(URL.revokeObjectURL, () => {})
+    opened.delete(docId)
+  }
+  const trimOpened = () => {
+    let total = [...opened.values()].reduce((sum, { size }) => sum + size, 0)
+    for (const [docId, { size }] of [...opened].slice(0, -1)) {
+      if (opened.size <= KEEP_OPEN && total <= KEEP_BYTES) return
+      forget(docId)
+      total -= size
+    }
+  }
 
   const ready = () => {
     loading ??= (received ? Promise.resolve(received) : api<ServerLibrary>('GET', 'library')).then(
@@ -133,7 +150,10 @@ export function createRemoteStore(owner = '', received?: ServerLibrary): Documen
     }
     for (const chunk of chunks) await api('PUT', `${path}/pages`, { pages: chunk })
     local.delete(doc.id)
-    update(doc.id, (d) => ({ ...d, id: created.id, driveFileId, driveLinked, pages, mode, unsaved: false }))
+    // 드라이브에서 받은 파일은 메모리에 있으므로 놓아 줍니다. 열 때 다시 받습니다. PC에서 고른 파일은 디스크에 있어 그대로 둡니다.
+    if (linkTo && doc.file) URL.revokeObjectURL(doc.file)
+    const address = linkTo ? '' : doc.file
+    update(doc.id, (d) => ({ ...d, id: created.id, file: address, driveFileId, driveLinked, pages, mode, unsaved: false }))
     const early = docs.find((d) => d.id === created.id)?.tags ?? []
     if (early.length > 0) await api('POST', `${path}/tags`, { tags: early })
     if (preview) {
@@ -187,7 +207,7 @@ export function createRemoteStore(owner = '', received?: ServerLibrary): Documen
       const doc = docs.find((d) => d.id === docId)
       if (!doc || doc.pages.length > 0) return doc?.pages ?? []
       const { pages } = await api<{ pages: string[] }>('GET', `documents/${docId}/pages`)
-      update(docId, (d) => ({ ...d, pages }))
+      if (keepsText(doc)) update(docId, (d) => ({ ...d, pages }))
       return pages
     },
 
@@ -216,8 +236,7 @@ export function createRemoteStore(owner = '', received?: ServerLibrary): Documen
       local.delete(docId)
       previews.remove(docId)
       void cache.remove(docId)
-      void opened.get(docId)?.then(URL.revokeObjectURL, () => {})
-      opened.delete(docId)
+      forget(docId)
       if (!withOriginal || !driveFileId || doc?.driveLinked) return { originalTrashed: true }
       return trashOriginal(driveFileId).then(
         () => ({ originalTrashed: true }),
@@ -228,23 +247,25 @@ export function createRemoteStore(owner = '', received?: ServerLibrary): Documen
     async openOriginal(doc) {
       if (doc.file) return doc.file
       if (!doc.driveFileId) throw new DriveError('failed')
-      let address = opened.get(doc.id)
-      if (!address) {
-        address = downloadOriginal(doc.driveFileId).then((blob) =>
-          // 드라이브가 알려 준 형식을 믿지 않고 PDF로만 엽니다.
-          URL.createObjectURL(blob.slice(0, blob.size, 'application/pdf')),
-        )
+      let entry = opened.get(doc.id)
+      if (!entry) {
+        const made = {
+          size: 0,
+          address: downloadOriginal(doc.driveFileId).then((blob) => {
+            made.size = blob.size
+            trimOpened()
+            // 드라이브가 알려 준 형식을 믿지 않고 PDF로만 엽니다.
+            return URL.createObjectURL(blob.slice(0, blob.size, 'application/pdf'))
+          }),
+        }
+        entry = made
         // 실패는 기억하지 않아 다시 열어 볼 수 있습니다.
-        address.catch(() => opened.delete(doc.id))
+        made.address.catch(() => opened.delete(doc.id))
       }
       opened.delete(doc.id)
-      opened.set(doc.id, address)
-      if (opened.size > KEEP_OPEN) {
-        const [oldest, old] = opened.entries().next().value!
-        opened.delete(oldest)
-        void old.then(URL.revokeObjectURL, () => {})
-      }
-      return address
+      opened.set(doc.id, entry)
+      trimOpened()
+      return entry.address
     },
 
     async addTags(docId: string, tags: Tag[]) {
@@ -262,7 +283,11 @@ export function createRemoteStore(owner = '', received?: ServerLibrary): Documen
     async saveAnalysis(docId, { pages, status, summary }, tags) {
       if (status === 'analyzing') return update(docId, (d) => ({ ...d, pages, status }))
       const answer = await api<{ tags: Tag[] }>('PUT', `documents/${docId}/analysis`, { status, tags, summary })
-      update(docId, (d) => ({ ...d, pages, status, summary, tags: answer.tags }))
+      update(docId, (d) => {
+        // 주제를 아직 묻지 않았으면, 태그가 없는 문서의 글자에서 추천할 단어를 뽑아야 합니다. (RT-04)
+        const keep = keepsText({ ...d, status }) || (!topics.asked && answer.tags.length === 0)
+        return { ...d, pages: keep ? pages : [], status, summary, tags: answer.tags }
+      })
     },
 
     getTopics: async () => topics,
