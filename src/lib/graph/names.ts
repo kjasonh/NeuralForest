@@ -46,7 +46,7 @@ export const boxOf = ({ x, y, text, size }: Pick<Name, 'x' | 'y' | 'text' | 'siz
 }
 export const overlaps = (a: Box, b: Box) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
 
-export const bundleName = (tag: string | null) => (tag === null ? '다른 팩' : tag || '팩에 없는 문서')
+export const bundleName = (tag: string | null) => (tag === null ? '다른 팩' : tag || '무색 카드')
 
 /** wanted는 적으려던 제목의 수이고, placed는 그 가운데 자리를 찾은 수입니다. */
 export function placeNames({ scene, index, k, hot, center, neighbors, all, matched }: Options): { names: Name[]; wanted: number; placed: number } {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Tag } from '@/lib/documents/types'
-import { CARD, chipsOf, excerptBlocks, FACE, PANEL, pictureSpot, RIM, WINDOW } from './card'
+import { CARD, chipsOf, excerptBlocks, FACE, PANEL, PAPER, pictureSpot, RIM, WINDOW } from './card'
 
 const tags = (...names: string[]): Tag[] => names.map((name) => ({ name, source: 'ai' }))
 
@@ -40,6 +40,15 @@ describe('카드의 칸', () => {
     expect(PANEL.left + PANEL.top + gap).toBe(WINDOW.top)
     expect(WINDOW.top + WINDOW.height + gap + PANEL.low + PANEL.left).toBe(CARD.height)
     expect(2 * PANEL.left + PANEL.width).toBe(CARD.width)
+    expect([FACE.left, FACE.top, FACE.width]).toEqual([PANEL.left, PANEL.left, PANEL.width])
+    expect(FACE.height).toBe(CARD.height - 2 * PANEL.left)
+  })
+
+  it('종이는 두 판 밑으로 조금만 들어가고 띠에는 닿지 않는다', () => {
+    const tuck = 3
+    expect([PAPER.left, PAPER.width]).toEqual([PANEL.left, PANEL.width])
+    expect(PAPER.top).toBe(PANEL.left + PANEL.top - tuck)
+    expect(PAPER.top + PAPER.height).toBe(CARD.height - PANEL.left - PANEL.low + tuck)
   })
 
   it('세로 쪽은 카드 폭을 채우고, 가로 쪽은 잘리지 않고 두 판 사이에 놓인다', () => {

@@ -1,10 +1,9 @@
 import { memo, useState, type CSSProperties } from 'react'
 import type { Doc } from '@/lib/documents/types'
 import { usePreview } from '@/lib/documents/use-preview'
-import { chipsOf, excerptBlocks, pictureSpot } from '@/lib/packs/card'
+import { chipsOf, excerptBlocks, FACE, PAPER, pictureSpot, WINDOW } from '@/lib/packs/card'
 import { PACK_COLORS, PLAIN_BLOCK, TIER_FRAMES, TIER_NAMES } from '@/lib/packs/palette'
 import type { Tier } from '@/lib/packs/types'
-import { cn } from '@/lib/utils'
 
 /** 카드 하나를 그리는 데 필요한 값입니다. */
 export interface CardLook {
@@ -48,7 +47,7 @@ export const Crown = () => (
 export const CardFace = memo(function CardFace({ here, ...card }: CardLook & { here?: string }) {
   return (
     <>
-      <span className="absolute inset-[3px] isolate flex flex-col gap-1.5 overflow-hidden rounded-[5px] bg-card-face p-[3px]">
+      <span className="absolute inset-[3px] isolate flex flex-col gap-1.5 overflow-hidden rounded-[5px] bg-card-line p-[3px]">
         <CardTop title={card.doc.title} color={card.color} />
         <CardWindow doc={card.doc} />
         <CardBottom {...card} here={here} />
@@ -60,7 +59,7 @@ export const CardFace = memo(function CardFace({ here, ...card }: CardLook & { h
 
 export function CardTop({ title, color }: { title: string; color: number | null }) {
   return (
-    <span className="relative z-1 block h-10 flex-none rounded-[3px] px-3 py-[9.5px]" style={{ background: blockColor(color) }}>
+    <span className="relative z-1 block h-8 flex-none rounded-[3px] px-3 py-[5.5px]" style={{ background: blockColor(color) }}>
       <span title={title} className="block truncate text-[16px] leading-[21px] font-bold tracking-[-0.03em]">
         {title}
       </span>
@@ -68,11 +67,18 @@ export function CardTop({ title, color }: { title: string; color: number | null 
   )
 }
 
-/** PDF 그림은 판 뒤까지 깔고, MD 글은 두 판 사이에만 둡니다. */
+/** 종이는 두 판의 모서리 밑까지 깔고, MD 글은 두 판 사이에만 둡니다. */
 function CardWindow({ doc }: { doc: Doc }) {
   return (
-    <span aria-hidden className={cn('block min-h-0 flex-1', doc.type === 'md' && 'relative overflow-hidden')}>
-      {doc.type === 'pdf' ? <FirstPage doc={doc} /> : <Excerpt doc={doc} />}
+    <span aria-hidden className="relative block min-h-0 flex-1">
+      <span className="absolute inset-x-0 block overflow-hidden bg-card-face" style={{ top: PAPER.top - WINDOW.top, height: PAPER.height }}>
+        {doc.type === 'pdf' && (
+          <span className="absolute inset-x-0 block" style={{ top: FACE.top - PAPER.top, height: FACE.height }}>
+            <FirstPage doc={doc} />
+          </span>
+        )}
+      </span>
+      {doc.type === 'md' && <Excerpt doc={doc} />}
     </span>
   )
 }

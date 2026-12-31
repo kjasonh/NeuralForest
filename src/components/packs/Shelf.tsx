@@ -111,8 +111,8 @@ export function Shelf({ boxes, lookOf, ties, loose, looks, matched, width, scrol
         ))}
       </div>
       {loose.length > 0 && (
-        <section aria-label="팩에 없는 문서" className="px-6 pt-9 pb-14 text-center">
-          <h2 className="text-[13px] text-sub">팩에 없는 문서 {loose.length}</h2>
+        <section aria-label="무색 카드" className="px-6 pt-9 pb-14 text-center">
+          <h2 className="text-[13px] text-sub">무색 카드 {loose.length}</h2>
           <div className="mt-4 flex flex-wrap justify-center gap-4">
             {shown.map((doc) => {
               const look = looks.get(doc.id)!
@@ -140,7 +140,7 @@ export function Shelf({ boxes, lookOf, ties, loose, looks, matched, width, scrol
               <button
                 type="button"
                 data-k="m"
-                aria-label={`팩에 없는 문서 ${loose.length}개 모두 보기`}
+                aria-label={`무색 카드 ${loose.length}개 모두 보기`}
                 onClick={onOpenLoose}
                 className="rounded-md border-2 border-line bg-raise text-lg font-semibold text-sub hover:bg-hover"
                 style={cardSize}
