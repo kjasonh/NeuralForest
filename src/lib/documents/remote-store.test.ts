@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { importFiles, resumeAnalysis, retrySaves } from '@/lib/import/import-files'
+import { applyTopics, importFiles, resumeAnalysis, retrySaves } from '@/lib/import/import-files'
 import { downloadOriginal, DriveError, findOriginal, trashOriginal, uploadOriginal } from '@/lib/drive/client'
 import { MAX_BYTES, screenFiles } from '@/lib/import/files'
 import { toDriveFile } from '@/lib/drive/picker'
@@ -283,5 +283,59 @@ describe('또 넣기와 지우고 다시 넣기 (IN-03, ST-03)', () => {
     await importFiles(store, screenFiles([picked('picked-file')]), 'rule', quiet)
     expect(findOriginal).not.toHaveBeenCalled()
     expect((await store.list())[0]).toMatchObject({ driveFileId: 'picked-file', driveLinked: true })
+  })
+})
+
+describe('메모리', () => {
+  const stored = (id: string, change: Partial<Doc> = {}) => ({ id, title: id, type: 'pdf', driveFileId: `f-${id}`, tags: [], status: 'done', saved: true, ...change })
+
+  it('최근에 연 원본만 크기에 맞춰 남기고, 방금 연 것은 커도 남긴다', async () => {
+    const sizes: Record<string, number> = { a: 30, b: 25, c: 20, d: 90 }
+    vi.mocked(downloadOriginal).mockImplementation(async (id) => {
+      const blob = { size: sizes[id.slice(2)] * 1e6, name: id, slice: () => blob }
+      return blob as unknown as Blob
+    })
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => (blob as unknown as { name: string }).name)
+    const revoked = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    library.docs = Object.keys(sizes).map((id) => stored(id))
+    const store = createRemoteStore()
+    const docs = await store.list()
+    const open = async (id: string) => {
+      revoked.mockClear()
+      await store.openOriginal(docs.find((d) => d.id === id)!)
+      await new Promise((done) => setTimeout(done))
+      return revoked.mock.calls.map(([address]) => address)
+    }
+    expect(await open('a')).toEqual([])
+    expect(await open('b')).toEqual([])
+    // 다시 연 a가 가장 최근이라 b부터 놓습니다.
+    expect(await open('a')).toEqual([])
+    expect(await open('c')).toEqual(['f-b'])
+    expect(await open('d')).toEqual(['f-a', 'f-c'])
+    expect(vi.mocked(downloadOriginal)).toHaveBeenCalledTimes(4)
+    vi.restoreAllMocks()
+  })
+
+  it('분석이 끝난 PDF의 글자는 놓고, 화면에 보이는 MD의 글자는 남긴다', async () => {
+    library.docs = [stored('p', { status: 'analyzing' }), stored('m', { type: 'md' }), stored('q')]
+    const store = createRemoteStore()
+    const pagesOf = async (id: string) => (await store.list()).find((d) => d.id === id)!.pages
+    await store.list()
+    for (const id of ['p', 'm', 'q']) expect(await store.loadPages(id)).toEqual([law])
+    expect([await pagesOf('p'), await pagesOf('m'), await pagesOf('q')]).toEqual([[law], [law], []])
+    await store.saveAnalysis('p', { pages: [law], status: 'done', summary: '' }, [])
+    expect(await pagesOf('p')).toEqual([])
+  })
+
+  it('주제를 묻기 전에는 태그 없는 PDF의 글자를 남기고, 고른 주제는 글자를 놓은 PDF에도 붙는다', async () => {
+    library.topics = { names: [], asked: false }
+    library.docs = [stored('p', { status: 'analyzing' }), stored('q')]
+    const store = createRemoteStore()
+    await store.list()
+    await store.saveAnalysis('p', { pages: [law], status: 'done', summary: '' }, [])
+    const [p, q] = await store.list()
+    expect([p.pages, q.pages]).toEqual([[law], []])
+    expect(await applyTopics(store, ['형법'], ['p', 'q'])).toBe(2)
+    expect(sent('POST', 'tags').map((c) => c.body.tags)).toEqual(Array(2).fill([{ name: '형법', source: 'rule' }]))
   })
 })
