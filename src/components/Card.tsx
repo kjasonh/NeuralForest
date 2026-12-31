@@ -48,7 +48,7 @@ export const Crown = () => (
 export const CardFace = memo(function CardFace({ here, ...card }: CardLook & { here?: string }) {
   return (
     <>
-      <span className="absolute inset-[3px] flex flex-col gap-1.5 overflow-hidden rounded-[5px] bg-card-face p-[3px]">
+      <span className="absolute inset-[3px] isolate flex flex-col gap-1.5 overflow-hidden rounded-[5px] bg-card-face p-[3px]">
         <CardTop title={card.doc.title} color={card.color} />
         <CardWindow doc={card.doc} />
         <CardBottom {...card} here={here} />
