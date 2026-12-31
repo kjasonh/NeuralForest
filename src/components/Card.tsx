@@ -1,7 +1,7 @@
-import { memo, type CSSProperties } from 'react'
+import { memo, useState, type CSSProperties } from 'react'
 import type { Doc } from '@/lib/documents/types'
 import { usePreview } from '@/lib/documents/use-preview'
-import { chipsOf, excerptBlocks } from '@/lib/packs/card'
+import { chipsOf, excerptBlocks, pictureSpot } from '@/lib/packs/card'
 import { PACK_COLORS, PLAIN_BLOCK, TIER_FRAMES, TIER_NAMES } from '@/lib/packs/palette'
 import type { Tier } from '@/lib/packs/types'
 import { cn } from '@/lib/utils'
@@ -42,56 +42,66 @@ export const Crown = () => (
 )
 
 /**
- * 카드 한 장의 안쪽입니다. 232 × 344px인 상자 안에 넣고, 바깥 상자에 frameStyle을 줍니다.
+ * 카드 한 장의 안쪽입니다. 232 × 400px인 상자 안에 넣고, 바깥 상자에 frameStyle을 줍니다.
  * 버튼 안에도 들어가므로 span만 씁니다.
  */
 export const CardFace = memo(function CardFace({ here, ...card }: CardLook & { here?: string }) {
   return (
     <>
-      <span className="absolute inset-[3px] flex flex-col overflow-hidden rounded-[11px] bg-card-face">
+      <span className="absolute inset-[3px] flex flex-col gap-1.5 overflow-hidden rounded-[5px] bg-card-face p-[3px]">
         <CardTop title={card.doc.title} color={card.color} />
         <CardWindow doc={card.doc} />
         <CardBottom {...card} here={here} />
       </span>
-      <span data-sheen aria-hidden className="card-sheen pointer-events-none absolute inset-0 rounded-[14px] opacity-0" />
+      <span data-sheen aria-hidden className="card-sheen pointer-events-none absolute inset-0 rounded-[8px] opacity-0" />
     </>
   )
 })
 
 export function CardTop({ title, color }: { title: string; color: number | null }) {
   return (
-    <span className="block flex-none px-[13px] pt-[11px] pb-[9px]" style={{ background: blockColor(color) }}>
-      <span className="line-clamp-2 text-[16px] leading-[21px] font-bold tracking-[-0.03em] [overflow-wrap:anywhere]">
+    <span className="relative z-1 block h-10 flex-none rounded-[3px] px-3 py-[9.5px]" style={{ background: blockColor(color) }}>
+      <span title={title} className="block truncate text-[16px] leading-[21px] font-bold tracking-[-0.03em]">
         {title}
       </span>
     </span>
   )
 }
 
+/** PDF 그림은 판 뒤까지 깔고, MD 글은 두 판 사이에만 둡니다. */
 function CardWindow({ doc }: { doc: Doc }) {
   return (
-    <span
-      aria-hidden
-      className={cn('relative block min-h-0 flex-1 overflow-hidden', doc.type === 'pdf' ? 'bg-[#fbfafa]' : 'bg-card-face')}
-    >
+    <span aria-hidden className={cn('block min-h-0 flex-1', doc.type === 'md' && 'relative overflow-hidden')}>
       {doc.type === 'pdf' ? <FirstPage doc={doc} /> : <Excerpt doc={doc} />}
     </span>
   )
 }
 
-/** 종이의 흰 여백이 잘리도록 왼쪽과 위로 20px 밉니다. */
 function FirstPage({ doc }: { doc: Doc }) {
   const url = usePreview(doc)
-  if (!url) return <span className="absolute inset-0 grid place-items-center text-[13px] text-[#6d656b]">PDF</span>
+  const [ratio, setRatio] = useState(1.4)
+  if (!url) return <span className="absolute inset-0 grid place-items-center bg-[#fbfafa] text-[13px] text-[#6d656b]">PDF</span>
+  const spot = pictureSpot(ratio)
+  // 세로 쪽의 위아래 빈 곳은 같은 그림의 여백을 이어 붙여 종이색을 맞춥니다.
+  const paper = ratio >= 1 ? { background: `#fff url("${url}") ${spot.left}px ${spot.top}px / ${spot.width}px auto repeat-y` } : undefined
   return (
-    // eslint-disable-next-line @next/next/no-img-element -- 브라우저 안에서 만든 주소라 Next의 그림 기능을 쓰지 않습니다.
-    <img src={url} alt="" draggable={false} className="absolute -top-5 -left-5 w-[267px] max-w-none" />
+    <span className="absolute inset-0 block" style={paper}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- 브라우저 안에서 만든 주소라 Next의 그림 기능을 쓰지 않습니다. */}
+      <img
+        src={url}
+        alt=""
+        draggable={false}
+        onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => setRatio(naturalHeight / naturalWidth)}
+        className="absolute max-w-none"
+        style={spot}
+      />
+    </span>
   )
 }
 
 export function Excerpt({ doc }: { doc: Doc }) {
   return (
-    <span className="card-fade absolute inset-0 block overflow-hidden px-[13px] pt-[9px] [overflow-wrap:anywhere]">
+    <span className="card-fade absolute inset-0 block overflow-hidden px-3 pt-[3px] [overflow-wrap:anywhere]">
       {excerptBlocks(doc.excerpt, doc.title).map(({ kind, text }, i) =>
         kind === 'heading' ? (
           <span key={i} className="mt-[7px] mb-0.5 block text-[12px] leading-[17px] font-bold">
@@ -114,22 +124,22 @@ export function Excerpt({ doc }: { doc: Doc }) {
   )
 }
 
-export function CardBottom({ doc, tier, degree, home, color, here }: CardLook & { here?: string }) {
+export function CardBottom({ doc, degree, home, color, here }: CardLook & { here?: string }) {
   const waiting = doc.status === 'analyzing' && !doc.unsaved
   const chips = doc.tags.length > 0
     ? chipsOf(doc.tags, home, here)
     : [{ name: waiting ? '태그 붙이는 중' : '태그 없음', look: 'none' as const }]
   const mark = doc.unsaved ? '저장 실패' : waiting ? '분석 중' : null
   return (
-    <span className="flex flex-none flex-col gap-2 px-[13px] py-[9px]" style={{ background: blockColor(color) }}>
-      <span className="line-clamp-2 min-h-[18px] text-[13px] leading-[18px] tracking-[-0.02em] [overflow-wrap:anywhere]">
+    <span className="relative z-1 flex h-[111px] flex-none flex-col gap-2 rounded-[3px] px-3 py-[10.5px]" style={{ background: blockColor(color) }}>
+      <span className="line-clamp-2 h-9 flex-none text-[13px] leading-[18px] tracking-[-0.02em] [overflow-wrap:anywhere]">
         {doc.summary}
       </span>
       <span className="flex h-[22px] gap-[5px] overflow-hidden">
         {chips.map(({ name, look }) => (
           <span
             key={name}
-            className={`card-chip card-chip-${look} inline-flex h-[22px] max-w-[200px] flex-none items-center gap-1 rounded-[11px] border px-2 text-[12px] leading-none font-medium whitespace-nowrap`}
+            className={`card-chip card-chip-${look} inline-flex h-[22px] max-w-[196px] flex-none items-center gap-1 rounded-[11px] border px-2 text-[12px] leading-none font-medium whitespace-nowrap`}
           >
             {look === 'home' && <Crown />}
             <span className="truncate leading-[16px]">{name}</span>
@@ -141,9 +151,7 @@ export function CardBottom({ doc, tier, degree, home, color, here }: CardLook & 
         {mark ? (
           <span className="text-card-mark">{mark}</span>
         ) : (
-          <span>
-            {tier < 4 && `${TIER_NAMES[tier]} · `}연결 {degree}
-          </span>
+          <span>연결 {degree}</span>
         )}
       </span>
     </span>

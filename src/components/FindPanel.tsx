@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { memo, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { FilterTagChip } from '@/components/TagChip'
 import { findSnippet, listTags, MAX_QUERY } from '@/lib/documents/rules'
-import type { Doc, TagCount } from '@/lib/documents/types'
+import type { BodyHit, Doc, TagCount } from '@/lib/documents/types'
 import type { Hits, SearchState } from '@/lib/documents/use-body-search'
 import { cn } from '@/lib/utils'
 
@@ -43,6 +43,12 @@ export function FindPanel({
   className,
 }: Props) {
   const [expanded, setExpanded] = useState(false)
+  const latest = useRef({ onSelect, onPeek })
+  useLayoutEffect(() => {
+    latest.current = { onSelect, onPeek }
+  })
+  const select = useCallback((id: string) => latest.current.onSelect(id), [])
+  const peek = useCallback((id: string | null) => latest.current.onPeek?.(id), [])
   const { tags, hiddenCount, canCollapse } = listTags(tagCounts, selectedTags, expanded)
   const filtering = query.trim() !== '' || selectedTags.length > 0
 
@@ -120,53 +126,16 @@ export function FindPanel({
       )}
 
       <ul className="thin-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {docs.map((doc) => {
-          const snippet = findSnippet(doc, query) ?? (query.trim() ? hits.get(doc.id) : undefined)
-          const active = doc.id === selectedId
-          return (
-            <li key={doc.id}>
-              <button
-                type="button"
-                onClick={() => onSelect(doc.id)}
-                onPointerEnter={() => onPeek?.(doc.id)}
-                onPointerLeave={() => onPeek?.(null)}
-                aria-current={active ? 'true' : undefined}
-                className={cn(
-                  'flex w-full gap-3 rounded-md px-2 py-1.5 text-left transition-colors',
-                  active ? 'bg-selected' : 'hover:bg-hover',
-                )}
-              >
-                <span className="w-7 shrink-0 pt-0.5 text-[10px] font-semibold text-faint">
-                  {doc.type.toUpperCase()}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] leading-snug font-medium text-text">{doc.title}</span>
-                  <span className="block truncate text-[11px] leading-snug text-faint">
-                    {doc.unsaved ? (
-                      <span className="text-accent-text">저장 실패</span>
-                    ) : doc.status === 'analyzing' ? (
-                      <span className="animate-[pulse-soft_1.4s_ease-in-out_infinite] text-accent-text">
-                        분석 중
-                      </span>
-                    ) : doc.tags.length > 0 ? (
-                      doc.tags.map((t) => t.name).join(', ')
-                    ) : (
-                      '태그 없음'
-                    )}
-                  </span>
-                  {snippet && (
-                    <span className="mt-1 block text-[11px] leading-snug text-sub">
-                      {doc.type === 'pdf' && <span className="mr-1 text-faint">{snippet.page}쪽</span>}
-                      {snippet.before}
-                      <mark className="rounded-sm bg-rose px-0.5 text-rose-ink">{snippet.match}</mark>
-                      {snippet.after}
-                    </span>
-                  )}
-                </span>
-              </button>
-            </li>
-          )
-        })}
+        {docs.map((doc) => (
+          <DocRow
+            key={doc.id}
+            doc={doc}
+            snippet={findSnippet(doc, query) ?? (query.trim() ? hits.get(doc.id) : undefined)}
+            active={doc.id === selectedId}
+            onSelect={select}
+            onPeek={peek}
+          />
+        ))}
         {docs.length === 0 && (
           <li className="px-3 py-8 text-center text-xs leading-relaxed text-sub">
             {filtering ? (
@@ -189,3 +158,58 @@ export function FindPanel({
     </aside>
   )
 }
+
+interface DocRowProps {
+  doc: Doc
+  snippet: BodyHit | undefined
+  active: boolean
+  onSelect: (id: string) => void
+  onPeek: (id: string | null) => void
+}
+
+/** 문서가 1,000개여도 화면을 옮길 때마다 모든 줄을 다시 만들지 않습니다. */
+const DocRow = memo(function DocRow({ doc, snippet, active, onSelect, onPeek }: DocRowProps) {
+  return (
+    <li className="[contain-intrinsic-size:auto_45px] [content-visibility:auto]">
+      <button
+        type="button"
+        onClick={() => onSelect(doc.id)}
+        onPointerEnter={() => onPeek(doc.id)}
+        onPointerLeave={() => onPeek(null)}
+        aria-current={active ? 'true' : undefined}
+        className={cn(
+          'flex w-full gap-3 rounded-md px-2 py-1.5 text-left transition-colors',
+          active ? 'bg-selected' : 'hover:bg-hover',
+        )}
+      >
+        <span className="w-7 shrink-0 pt-0.5 text-[10px] font-semibold text-faint">
+          {doc.type.toUpperCase()}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] leading-snug font-medium text-text">{doc.title}</span>
+          <span className="block truncate text-[11px] leading-snug text-faint">
+            {doc.unsaved ? (
+              <span className="text-accent-text">저장 실패</span>
+            ) : doc.status === 'analyzing' ? (
+              <span className="animate-[pulse-soft_1.4s_ease-in-out_infinite] text-accent-text">
+                분석 중
+              </span>
+            ) : doc.tags.length > 0 ? (
+              doc.tags.map((t) => t.name).join(', ')
+            ) : (
+              '태그 없음'
+            )}
+          </span>
+          {snippet && (
+            <span className="mt-1 block text-[11px] leading-snug text-sub">
+              {doc.type === 'pdf' && <span className="mr-1 text-faint">{snippet.page}쪽</span>}
+              {snippet.before}
+              <mark className="rounded-sm bg-rose px-0.5 text-rose-ink">{snippet.match}</mark>
+              {snippet.after}
+            </span>
+          )}
+        </span>
+      </button>
+    </li>
+  )
+})

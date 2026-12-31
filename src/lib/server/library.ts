@@ -263,7 +263,9 @@ export function createLibrary(query: Query, userId: string) {
 
     async packs(): Promise<BigPack[]> {
       return query<BigPack>(
-        `select g.id, g.name, g.color, g.locked, json_agg(t.name order by t.id) as tags
+        `select g.id, g.name, g.color, g.locked, json_agg(t.name order by t.id) as tags,
+           coalesce(json_agg(json_build_object('tag', t.name, 'slot', t.pack_slot, 'tree', t.tree) order by t.pack_slot, t.id)
+             filter (where t.pack_slot is not null and t.tree is not null), '[]') as covers
          from big_packs g join tags t on t.big_pack_id = g.id where g.user_id = $1 group by g.id order by min(t.id)`,
         [userId],
       )
@@ -295,7 +297,7 @@ export function createLibrary(query: Query, userId: string) {
         },
       })
 
-      const flat = (list: BigPack[]) => list.flatMap((g) => g.tags.map((name) => `${g.id} ${name}`)).sort().join('\n')
+      const flat = (list: BigPack[]) => list.flatMap((g) => g.covers.map((c) => `${g.id} ${c.slot} ${c.tree} ${c.tag}`)).sort().join('\n')
       const changedPacks = flat(packs) !== flat(saved)
       if (changedPacks) {
         // 이미 있는 큰 팩의 이름과 색은 건드리지 않습니다.
@@ -304,12 +306,13 @@ export function createLibrary(query: Query, userId: string) {
            on conflict (id) do nothing`,
           [userId, packs.map((g) => g.id), packs.map((g) => g.color)],
         )
-        const members = packs.flatMap((g) => g.tags.map((name) => ({ id: g.id, name })))
+        const members = packs.flatMap((g) => g.covers.map((c) => ({ id: g.id, ...c })))
         await query(
-          `update tags t set big_pack_id = input.id
-           from tags me left join unnest($2::uuid[], $3::text[]) as input(id, name) on input.name = me.name
-           where t.id = me.id and me.user_id = $1 and t.big_pack_id is distinct from input.id`,
-          [userId, members.map((m) => m.id), members.map((m) => m.name)],
+          `update tags t set big_pack_id = input.id, pack_slot = input.slot, tree = input.tree
+           from tags me left join unnest($2::uuid[], $3::text[], $4::int[], $5::int[]) as input(id, name, slot, tree) on input.name = me.name
+           where t.id = me.id and me.user_id = $1
+             and (t.big_pack_id, t.pack_slot, t.tree) is distinct from (input.id, input.slot::smallint, input.tree::smallint)`,
+          [userId, members.map((m) => m.id), members.map((m) => m.tag), members.map((m) => m.slot), members.map((m) => m.tree)],
         )
         await query(
           `delete from big_packs g where g.user_id = $1 and not exists (select 1 from tags t where t.big_pack_id = g.id)`,

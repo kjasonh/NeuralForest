@@ -75,6 +75,9 @@ create table if not exists document_previews (
 
 -- 이미 만든 표에 더한 칸입니다.
 alter table tags add column if not exists big_pack_id uuid references big_packs(id) on delete set null;
+-- 카드팩의 자리와 표지의 나무. 한번 정하면 문서를 더 넣어도 바뀌지 않습니다.
+alter table tags add column if not exists pack_slot smallint check (pack_slot >= 0);
+alter table tags add column if not exists tree smallint check (tree between 0 and 39);
 alter table documents add column if not exists summary text not null default '';
 alter table documents add column if not exists home_tag_id bigint references tags(id) on delete set null;
 alter table documents add column if not exists home_why text check (home_why in ('one', 'said', 'near', 'manual'));

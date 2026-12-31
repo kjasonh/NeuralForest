@@ -16,9 +16,19 @@ export interface TagGroup {
   locked: boolean
 }
 
+/** 카드팩의 표지. 한번 정하면 바뀌지 않습니다. */
+export interface Cover {
+  tag: string
+  /** 큰 팩 안의 자리. 12개마다 다음 상자입니다. */
+  slot: number
+  /** 나무 번호 (cover.ts) */
+  tree: number
+}
+
 export interface BigPack extends TagGroup {
   /** 직접 지은 이름. 없으면 든 카드팩의 이름을 잇습니다. */
   name: string | null
   /** 색 번호 (palette.ts) */
   color: number
+  covers: Cover[]
 }

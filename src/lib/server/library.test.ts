@@ -198,6 +198,31 @@ describe('카드팩', () => {
     expect((await mine.organize([])).packs).toEqual(packs)
   })
 
+  it('카드팩의 자리와 나무는 문서를 더 넣어도 그대로이고, 팩에서 빠지면 비운다', async () => {
+    const a = await tagged(mine, 1, ['통계', '실험설계'])
+    await tagged(mine, 2, ['통계', '실험설계'])
+    const [first] = (await mine.organize([])).packs
+    expect(first.covers.map((c) => c.slot)).toEqual([0, 1])
+    await tagged(mine, 3, ['통계', '새 주제'])
+    await tagged(mine, 4, ['통계', '새 주제'])
+    await mine.organize([])
+    const [next] = await mine.packs()
+    expect(next.covers.slice(0, 2)).toEqual(first.covers)
+    expect(next.covers[2]).toMatchObject({ tag: '새 주제', slot: 2 })
+    await mine.deleteDocument(a)
+    await mine.organize([])
+    expect(await query('select pack_slot, tree from tags where name = $1', ['실험설계'])).toEqual([{ pack_slot: null, tree: null }])
+  })
+
+  it('표지를 정하기 전에 만든 팩은 다시 맞출 때 채운다', async () => {
+    await tagged(mine, 1, ['통계'])
+    await tagged(mine, 2, ['통계'])
+    const { packs } = await mine.organize([])
+    await query('update tags set pack_slot = null, tree = null')
+    expect((await mine.packs())[0].covers).toEqual([])
+    expect((await mine.organize([])).packs).toEqual(packs)
+  })
+
   it('바꾼 이름과 색은 문서를 더 넣어도 남는다', async () => {
     await tagged(mine, 1, ['통계'])
     await tagged(mine, 2, ['통계'])

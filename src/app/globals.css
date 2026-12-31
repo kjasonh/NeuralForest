@@ -31,7 +31,7 @@
   --card-rim: #cfc8cc;
   --card-soft: #564c52;
   --card-mark: #7a3f50;
-  --card-shadow: 0 0 0 0.5px rgba(70, 48, 56, 0.12), 0 8px 22px rgba(70, 48, 56, 0.14);
+  --card-shadow: 0 0 0 0.5px rgba(70, 48, 56, 0.2);
   --sheen: rgba(244, 172, 183, 0.3);
   --chip-ai: #ffffff;
   --chip-text: #47333a;
@@ -64,7 +64,7 @@
   --card-rim: #6e676d;
   --card-soft: #dad2d7;
   --card-mark: #ffcad4;
-  --card-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+  --card-shadow: none;
   --sheen: rgba(255, 226, 232, 0.24);
   --chip-ai: rgba(255, 255, 255, 0.15);
   --chip-text: #f4e9ed;
@@ -197,6 +197,80 @@
   .card-fade {
     mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent calc(100% - 3px));
   }
+
+  /* 카드팩 표지. 큰 팩의 색 하나(--box-light, --box-dark)에서 모든 색이 나옵니다. (docs/NeuralForest_pack_design) */
+  .pack-cover {
+    --pack-bg: light-dark(oklch(from var(--box-light) calc(l + 0.005) min(c * 1.25, 0.045) h), oklch(from var(--box-dark) calc(l + 0.02) min(c * 1.35, 0.045) h));
+    --pack-hill-back: light-dark(oklch(from var(--box-light) calc(l - 0.055) min(c * 1.75, 0.06) h), oklch(from var(--box-dark) calc(l + 0.07) min(c * 1.45, 0.05) h));
+    --pack-hill-front: light-dark(oklch(from var(--box-light) calc(l - 0.12) min(c * 2.25, 0.077) h), oklch(from var(--box-dark) calc(l + 0.13) min(c * 1.55, 0.055) h));
+    --pack-moon: light-dark(#fffdfb, var(--pack-hill-front));
+    --tree-leaf: light-dark(oklch(from var(--box-light) calc(l - 0.2) min(c * 2.6, 0.09) h), oklch(from var(--box-dark) calc(l + 0.31) min(c * 1.35, 0.048) h));
+    --tree-ink: light-dark(oklch(from var(--box-light) 0.44 min(c * 3, 0.1) h), oklch(from var(--box-dark) 0.93 min(c * 0.7, 0.03) h));
+  }
+  .pack-cover text {
+    fill: light-dark(#262327, #f0edef);
+    text-anchor: middle;
+  }
+  .pack-name {
+    font-weight: 600;
+  }
+  .pack-count {
+    font-size: 8.8px;
+    opacity: 0.8;
+  }
+  .pack-unit {
+    cursor: pointer;
+    outline: none;
+    transition: opacity 0.18s;
+  }
+  .pack-unit:focus-visible .pack-ring {
+    stroke: var(--text);
+    stroke-width: 2.5;
+  }
+  .box-rise {
+    transition: transform 0.22s;
+  }
+  .pack-unit:is(:hover, :focus-visible) .box-rise {
+    transform: translateY(-8px);
+  }
+  .pack-enter {
+    animation: pack-enter 0.32s cubic-bezier(0.32, 0.72, 0, 1) backwards;
+  }
+  .pack-away {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s;
+  }
+  .graph-node {
+    transition: opacity 0.18s;
+  }
+  .graph-node:focus-visible .graph-dot {
+    stroke: var(--text);
+    stroke-width: 2.5;
+    stroke-dasharray: none;
+  }
+  .card-lift {
+    transition: translate 0.22s;
+  }
+  .group:is(:hover, :focus-visible) > .card-lift {
+    translate: 0 -8px;
+  }
+  .group:is(:hover, :focus-visible) .card-sheen {
+    animation: card-sheen 0.9s ease-in-out;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .pack-unit,
+    .box-rise,
+    .pack-away,
+    .graph-node,
+    .card-lift {
+      transition: none;
+    }
+    .pack-enter,
+    .group:is(:hover, :focus-visible) .card-sheen {
+      animation: none;
+    }
+  }
 }
 
 @layer utilities {
@@ -240,5 +314,26 @@
   * {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+@keyframes pack-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+@keyframes card-sheen {
+  from {
+    opacity: 0;
+    background-position: 100% 0;
+  }
+  50% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    background-position: 0 0;
   }
 }
