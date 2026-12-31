@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { importFiles, resumeAnalysis, retrySaves } from '@/lib/import/import-files'
-import { downloadOriginal, DriveError, trashOriginal, uploadOriginal } from '@/lib/drive/client'
+import { downloadOriginal, DriveError, findOriginal, trashOriginal, uploadOriginal } from '@/lib/drive/client'
 import { MAX_BYTES, screenFiles } from '@/lib/import/files'
 import { toDriveFile } from '@/lib/drive/picker'
 import { createRemoteStore, splitPages, type ServerLibrary } from './remote-store'
@@ -9,6 +9,7 @@ import type { Doc, Tag } from './types'
 vi.mock('@/lib/drive/client', async (original) => ({
   ...(await original<typeof import('@/lib/drive/client')>()),
   uploadOriginal: vi.fn(),
+  findOriginal: vi.fn(),
   downloadOriginal: vi.fn(),
   trashOriginal: vi.fn(async () => {}),
 }))
@@ -27,6 +28,7 @@ beforeEach(() => {
   library = { docs: [], packs: [], topics: { names: ['형법'], asked: true } }
   fail = () => undefined
   vi.mocked(uploadOriginal).mockReset().mockResolvedValue('drive-file-1')
+  vi.mocked(findOriginal).mockReset().mockResolvedValue(null)
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const path = url.replace('/api/', '')
     const body = JSON.parse((init.body as string) ?? '{}') as Record<string, unknown>
@@ -224,5 +226,62 @@ describe('splitPages', () => {
   })
   it('한 쪽이 너무 크면 저장할 수 없다', () => {
     expect(() => splitPages(['가'.repeat(100)], 200)).toThrow('too_long')
+  })
+})
+
+describe('또 넣기와 지우고 다시 넣기 (IN-03, ST-03)', () => {
+  const picked = (driveFileId: string) => ({ driveFileId, name: 'a.md', size: 10 })
+  const addOne = async () => {
+    const store = createRemoteStore()
+    await importFiles(store, screenFiles([md('a.md', law)]), 'rule', quiet)
+    vi.mocked(uploadOriginal).mockClear()
+    return { store, first: (await store.list())[0] }
+  }
+
+  it('이미 넣은 내용은 PC에서든 드라이브에서든 올리지도 AI에 보내지도 않는다', async () => {
+    const { store } = await addOne()
+    calls = []
+    vi.mocked(downloadOriginal).mockResolvedValueOnce(new Blob([law]))
+    for (const file of [md('다른 이름.md', law), picked('copy-of-file')]) {
+      expect(await importFiles(store, screenFiles([file]), 'ai', quiet)).toMatchObject({ added: 0, duplicates: 1, aiIds: [] })
+    }
+    expect(uploadOriginal).not.toHaveBeenCalled()
+    expect(calls).toEqual([])
+    expect(await store.list()).toHaveLength(1)
+  })
+
+  it('지우고 다시 넣으면 새 문서가 되고, 드라이브에 남은 원본을 그대로 쓴다', async () => {
+    const { store, first } = await addOne()
+    await store.remove(first.id, false)
+    vi.mocked(findOriginal).mockResolvedValue({ id: 'drive-file-1', byApp: true })
+    expect(await importFiles(store, screenFiles([md('a.md', law)]), 'rule', quiet)).toMatchObject({ added: 1, duplicates: 0 })
+    const [again] = await store.list()
+    expect(again).toMatchObject({ driveFileId: 'drive-file-1', driveLinked: false })
+    expect(again.id).not.toBe(first.id)
+    expect(uploadOriginal).not.toHaveBeenCalled()
+  })
+
+  it('앱이 올렸는지 모르는 원본은 연결만 하고 휴지통으로 옮기지 않는다', async () => {
+    vi.mocked(findOriginal).mockResolvedValue({ id: 'old-file-id', byApp: false })
+    vi.mocked(trashOriginal).mockClear()
+    const { store, first } = await addOne()
+    expect(first).toMatchObject({ driveFileId: 'old-file-id', driveLinked: true })
+    await store.remove(first.id, true)
+    expect(trashOriginal).not.toHaveBeenCalled()
+  })
+
+  it('원본을 휴지통으로 옮겼으면 다시 올린다', async () => {
+    const { store, first } = await addOne()
+    await store.remove(first.id, true)
+    await importFiles(store, screenFiles([md('a.md', law)]), 'rule', quiet)
+    expect(uploadOriginal).toHaveBeenCalledTimes(1)
+  })
+
+  it('드라이브에서 고른 파일은 찾아보지 않고 그 파일에 연결한다', async () => {
+    vi.mocked(downloadOriginal).mockResolvedValueOnce(new Blob([law]))
+    const store = createRemoteStore()
+    await importFiles(store, screenFiles([picked('picked-file')]), 'rule', quiet)
+    expect(findOriginal).not.toHaveBeenCalled()
+    expect((await store.list())[0]).toMatchObject({ driveFileId: 'picked-file', driveLinked: true })
   })
 })

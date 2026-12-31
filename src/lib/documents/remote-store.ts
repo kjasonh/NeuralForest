@@ -1,4 +1,4 @@
-import { downloadOriginal, DriveError, trashOriginal, uploadOriginal } from '@/lib/drive/client'
+import { downloadOriginal, DriveError, findOriginal, trashOriginal, uploadOriginal } from '@/lib/drive/client'
 import { mergeTags, sortByAddedAt } from './rules'
 import type { BigPack, Home } from '@/lib/packs/types'
 import { createPreviewCache, toBase64 } from './preview'
@@ -108,6 +108,9 @@ export function createRemoteStore(owner = '', received?: ServerLibrary): Documen
   async function save(doc: Doc, { file, pages, mode, preview, linkTo }: SaveInput): Promise<string> {
     // 보낼 수 없는 글이면 드라이브에 올리기 전에 멈춥니다.
     const chunks = splitPages(pages)
+    const inUse = new Set(docs.flatMap((d) => (d.driveFileId && d.id !== doc.id ? [d.driveFileId] : [])))
+    // 자리를 만드는 동안 함께 물어봐 넣는 시간이 늘지 않게 합니다.
+    const kept = linkTo ? null : findOriginal(file.name, doc.hash, inUse)
     const created = await api<{ id: string; driveFileId: string | null }>('POST', 'documents', {
       id: doc.id,
       title: doc.title,
@@ -121,8 +124,11 @@ export function createRemoteStore(owner = '', received?: ServerLibrary): Documen
     let { driveFileId } = created
     let driveLinked = false
     if (!driveFileId) {
-      driveLinked = Boolean(linkTo)
-      driveFileId = linkTo || (await uploadOriginal(file.name, doc.type === 'pdf' ? 'application/pdf' : 'text/markdown', file))
+      const found = await kept
+      // 이 앱이 올렸다고 확인되지 않는 파일은 연결한 것으로 보아, 앱에서 휴지통으로 옮기지 못하게 합니다.
+      driveLinked = Boolean(linkTo) || found?.byApp === false
+      driveFileId =
+        linkTo || found?.id || (await uploadOriginal(file.name, doc.type === 'pdf' ? 'application/pdf' : 'text/markdown', file, doc.hash))
       await api('PUT', `${path}/original`, { driveFileId, linked: driveLinked })
     }
     for (const chunk of chunks) await api('PUT', `${path}/pages`, { pages: chunk })

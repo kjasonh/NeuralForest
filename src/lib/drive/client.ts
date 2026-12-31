@@ -57,12 +57,44 @@ async function call(url: string, init: RequestInit = {}): Promise<Response> {
 
 const FILES = 'https://www.googleapis.com/drive/v3/files'
 
+/** 올린 파일에 남기는 내용의 고유값. 이 앱에서만 보이고, 이름이 바뀌어도 찾을 수 있습니다. */
+const MARK = 'sha256'
+
+interface Found {
+  id: string
+  sha256Checksum?: string
+  appProperties?: Record<string, string>
+}
+
+/**
+ * 내용이 똑같은 원본이 드라이브에 남아 있으면 찾습니다. 문서를 지웠다가 다시 넣어도 사본이 쌓이지 않습니다. (ST-03)
+ * 이 앱이 올렸거나 전에 고른 파일만 보입니다. 찾지 못하거나 물어보지 못하면 null이고, 그때는 새로 올립니다.
+ */
+export async function findOriginal(name: string, hash: string, inUse: ReadonlySet<string>): Promise<{ id: string; byApp: boolean } | null> {
+  const title = name.replace(/[\\']/g, '\\$&')
+  const search = new URLSearchParams({
+    q: `trashed = false and 'me' in owners and (appProperties has { key='${MARK}' and value='${hash}' } or name = '${title}')`,
+    fields: 'files(id,sha256Checksum,appProperties)',
+    pageSize: '100',
+  })
+  try {
+    const { files } = (await (await call(`${FILES}?${search}`)).json()) as { files: Found[] }
+    // 드라이브에서 내용을 고쳤을 수 있어, 표시가 아니라 지금 내용의 고유값을 봅니다.
+    const same = files.filter((f) => f.sha256Checksum === hash && !inUse.has(f.id))
+    const byApp = (f: Found) => f.appProperties?.[MARK] === hash
+    const found = same.find(byApp) ?? same.at(0)
+    return found ? { id: found.id, byApp: byApp(found) } : null
+  } catch {
+    return null
+  }
+}
+
 /** 원본을 올리고 드라이브 파일 번호를 돌려줍니다. */
-export async function uploadOriginal(name: string, mimeType: string, content: Blob): Promise<string> {
+export async function uploadOriginal(name: string, mimeType: string, content: Blob, hash: string): Promise<string> {
   const start = await call('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id', {
     method: 'POST',
     headers: { 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': mimeType },
-    body: JSON.stringify({ name, mimeType }),
+    body: JSON.stringify({ name, mimeType, appProperties: { [MARK]: hash } }),
   })
   const target = start.headers.get('location')
   if (!target) throw new DriveError('failed')

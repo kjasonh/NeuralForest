@@ -311,6 +311,17 @@ describe('지우기', () => {
     }
   })
 
+  it('지운 문서를 다시 넣으면 새 문서이고, 예전에 지운 태그도 다시 붙을 수 있다', async () => {
+    const id = await add(mine, 1)
+    await mine.addTags(id, [{ name: '통계', source: 'ai' }])
+    await mine.removeTag(id, '통계')
+    await mine.deleteDocument(id)
+    const again = await add(mine, 1)
+    expect((await mine.list())[0].tags).toEqual([])
+    await mine.addTags(again, [{ name: '통계', source: 'ai' }])
+    expect((await mine.list())[0].tags).toEqual([{ name: '통계', source: 'ai' }])
+  })
+
   it('계정을 지우면 그 사람의 기록만 모두 사라진다 (ST-06)', async () => {
     const id = await add(mine, 1)
     await mine.addTags(id, [{ name: '통계', source: 'ai' }])
