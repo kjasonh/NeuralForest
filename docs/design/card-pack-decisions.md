@@ -3,7 +3,7 @@
 - 작성일: 2026-12-30
 - 시안: https://claude.ai/artifact/Cz8nrJReRsVYMvohe2jxmc
 - 기준 문서: 최신 PRD, MVP 기획서, 개발 페이즈 계획은 만드는 사람의 PC `NeuralForest/docs`에 있다. 이 프로젝트의 예전 기획 문서보다 그쪽이 최신이다.
-- 디자인을 마무리하고 코딩 agent에게 넘길 명세서를 만들었다(2026-12-30): `claude/NeuralForest_카드팩_디자인_명세서.md`. PRD에서 바꿀 곳도 그 안에 있다. 이 문서와 다르면 명세서를 따른다.
+- 디자인을 마무리하고 코딩 agent에게 넘길 명세서를 만들었다(2026-12-30): `card-pack-spec.md`. PRD에서 바꿀 곳도 그 안에 있다. 이 문서와 다르면 명세서를 따른다.
 
 ## 만드는 사람이 정한 것
 

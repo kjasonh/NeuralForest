@@ -3,7 +3,7 @@ import { layoutName, treeArt } from '@/lib/packs/cover'
 import { PACK_COLORS } from '@/lib/packs/palette'
 
 /*
- * 카드팩 표지의 그림입니다. (docs/NeuralForest_pack_design)
+ * 카드팩 표지의 그림입니다. (docs/design/pack-cover)
  * 조각은 PackDefs에 한 번만 두고 모든 카드팩이 함께 씁니다. 색은 큰 팩의 색 하나에서 globals.css가 계산합니다.
  */
 

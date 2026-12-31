@@ -1,0 +1,51 @@
+NeuralForest License (MIT terms with an AI training restriction)
+
+Copyright (c) 2026 kjasonh
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, except as stated below, including without
+limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom
+the Software is furnished to do so, subject to the following conditions:
+
+1. Notice. The above copyright notice and this entire license, including the
+   AI training restriction, shall be included in all copies or substantial
+   portions of the Software.
+
+2. AI training restriction. No permission is granted to use the Software, in
+   whole or in part, in original or modified form, to:
+
+   a. train, pre-train, fine-tune, distill, or otherwise set or adjust the
+      parameters of any machine learning or artificial intelligence model; or
+
+   b. create, extend, or distribute any dataset, corpus, or embedding
+      collection that is intended for, or made available for, a purpose
+      described in (a).
+
+   "Software" in this section includes source code, documentation, designs,
+   images, and sample documents. The restriction applies to commercial and
+   non-commercial use alike and must be passed on to every recipient of a copy
+   or a derivative work.
+
+3. What section 2 does not restrict. Section 2 does not prevent anyone from:
+
+   a. running the Software, including its features that call an AI service; or
+
+   b. using an AI tool to read, explain, review, or modify a copy of the
+      Software, as long as the Software is not used for a purpose described in
+      section 2 as a result.
+
+4. Termination. Any use in breach of these conditions is not licensed, and the
+   permissions granted above end automatically for the person in breach.
+
+Third-party components keep their own licenses. This license does not apply to
+them and does not limit any right granted by those licenses.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

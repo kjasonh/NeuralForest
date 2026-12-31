@@ -208,7 +208,7 @@
     mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent calc(100% - 3px));
   }
 
-  /* 카드팩 표지. 큰 팩의 색 하나(--box-light, --box-dark)에서 모든 색이 나옵니다. (docs/NeuralForest_pack_design) */
+  /* 카드팩 표지. 큰 팩의 색 하나(--box-light, --box-dark)에서 모든 색이 나옵니다. (docs/design/pack-cover) */
   .pack-cover {
     --pack-bg: light-dark(oklch(from var(--box-light) calc(l + 0.005) min(c * 1.25, 0.045) h), oklch(from var(--box-dark) calc(l + 0.02) min(c * 1.35, 0.045) h));
     --pack-hill-back: light-dark(oklch(from var(--box-light) calc(l - 0.055) min(c * 1.75, 0.06) h), oklch(from var(--box-dark) calc(l + 0.07) min(c * 1.45, 0.05) h));

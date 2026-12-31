@@ -1,7 +1,7 @@
 import type { Cover } from './types'
 
 /*
- * 카드팩 표지의 나무와 자리, 이름의 배치입니다. (docs/NeuralForest_pack_design)
+ * 카드팩 표지의 나무와 자리, 이름의 배치입니다. (docs/design/pack-cover)
  * 나무는 public/pack-trees.svg에 미리 그려 둔 100그루에서 고르고, 앱에서 새로 그리지 않습니다.
  */
 

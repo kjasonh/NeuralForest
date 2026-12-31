@@ -2,8 +2,8 @@
 
 - 작성일: 2026-12-28
 - 최근 수정: 2026-12-29 (PRD에 맞춰 로그인, 저장, 태그 규칙, 기술 구성, 개발 순서를 고침. 바뀐 내용은 15장)
-- 기준 문서: [NeuralForest MVP PRD](MVP_PRD/NeuralForest_MVP_PRD.md) (2026-12-29). **이 기획서와 PRD가 다르면 PRD를 따른다.**
-- 화면 기준: [화면 기획](UI_UX.pdf). 모양은 화면 기획을, 동작은 PRD를 따른다.
+- 기준 문서: [NeuralForest MVP PRD](mvp-prd.md) (2026-12-29). **이 기획서와 PRD가 다르면 PRD를 따른다.**
+- 화면 기준: [화면 기획](../design/screen-design.pdf). 모양은 화면 기획을, 동작은 PRD를 따른다.
 - 규모: 소규모 프로젝트, 웹 배포까지 포함
 - 배포: Vercel 무료 요금제
 - AI: 구글 AI 스튜디오의 제미나이 API 무료 티어
@@ -439,7 +439,7 @@ PDF 5개, MD 8개다. 이 구성이면 선이 16개 생기고, 스캔 문서를 
 
 ### 2026-12-29: PRD에 맞춰 수정
 
-PRD 2장이 말하는 "기획서"는 고치기 전 버전이다. 원본은 [archive/NeuralForest_MVP_Plan_2026-12-28.md](archive/NeuralForest_MVP_Plan_2026-12-28.md)에 있다.
+PRD 2장이 말하는 "기획서"는 고치기 전 버전이다. 원본은 [../archive/mvp-plan-2026-12-28.md](../archive/mvp-plan-2026-12-28.md)에 있다.
 
 | 항목 | 이전 | 지금 |
 |---|---|---|

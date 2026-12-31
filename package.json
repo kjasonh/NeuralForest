@@ -2,6 +2,7 @@
   "name": "neuralforest",
   "version": "0.1.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "packageManager": "pnpm@12.3.4",
   "scripts": {
     "dev": "node scripts/copy-pdfjs.mjs && next dev -p 3000",
