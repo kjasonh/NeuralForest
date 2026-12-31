@@ -85,6 +85,16 @@ http://localhost:3000 을 엽니다. 설정이 없어도 체험은 할 수 있�
 | `pnpm build` | 배포용 빌드 |
 | `pnpm db:apply` | DB에 표 만들기 |
 
+### 파일 이름 맞추기
+
+문서를 넣기 전에 PC에 있는 PDF와 MD 파일의 이름을 한 가지 모양으로 맞출 수 있습니다. 필기 앱이 붙인 날짜와 시각, `_`, `+`, ISBN 등을 정리합니다.
+
+```bash
+node scripts/rename-files.mjs "D:\문서"           # 미리 보기 (바꾸지 않음)
+node scripts/rename-files.mjs "D:\문서" --apply   # 바꾸기
+node scripts/rename-files.mjs "D:\문서" --undo    # 되돌리기
+```
+
 ## 폴더 구조
 
 ```
@@ -92,7 +102,7 @@ src/app/         화면과 API 주소
 src/components/  화면 부품
 src/lib/         태그, 카드팩, 그래프, 저장 등의 규칙과 서버 코드
 db/              DB 표 정의
-scripts/         DB 적용, PDF.js 파일 복사, 샘플 만들기
+scripts/         DB 적용, PDF.js 파일 복사, 샘플 만들기, 파일 이름 맞추기
 public/          그림과 샘플 문서
 docs/            기획과 디자인 문서
 ```
