@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -16,11 +17,11 @@ import type { Origin } from '@/components/DocumentSheet'
 import { Button } from '@/components/ui/button'
 import { docNode, goBack, moveTo, startAt, unfold, type Explore, type GraphIndex, type Line } from '@/lib/graph/explore'
 import { hull, type Scene, type SceneLayout, type SceneNode } from '@/lib/graph/layout'
+import { bundleName, placeNames, type Name } from '@/lib/graph/names'
 import { nextNodeId } from '@/lib/graph/navigate'
 import { placePeek, type Peek } from '@/lib/graph/peek'
 import type { Point } from '@/lib/graph/types'
 import { CARD } from '@/lib/packs/card'
-import { clipText, textWidth } from '@/lib/packs/cover'
 import { clamp, isCalm } from '@/lib/packs/motion'
 import { PACK_COLORS } from '@/lib/packs/palette'
 import type { PackModel } from '@/lib/packs/rules'
@@ -33,7 +34,6 @@ import { cn } from '@/lib/utils'
 /** 점 위를 지나가기만 할 때 카드가 번쩍이지 않게 기다리는 시간 */
 const PEEK_WAIT = 130
 const MOVE_MS = 520
-const FONT = 13
 const MAX_ZOOM = 1.7
 /** 끌었다고 볼 거리 */
 const DRAG = 4
@@ -299,6 +299,11 @@ export function GraphView({ ref, index, now, onChange, layout, model, matched, o
 
   const hot = hotBundle !== null && byKey.has(hotBundle) ? hotBundle : peekId !== null && byKey.has(docNode(peekId)) ? docNode(peekId) : null
   const center = now.center === null ? null : docNode(now.center)
+  const zoom = ready ? still.k : null
+  const titles = useMemo(
+    () => (zoom === null ? null : placeNames({ scene, index, k: zoom, hot, center, neighbors, all: allNames, matched })),
+    [zoom, scene, index, hot, center, neighbors, allNames, matched],
+  )
   const lit = hot === null ? null : neighbors.get(hot)!
   const enter = ({ key, docId }: SceneNode) => {
     setHotBundle(docId === null ? key : null)
@@ -319,6 +324,11 @@ export function GraphView({ ref, index, now, onChange, layout, model, matched, o
 
   // Tab으로는 그래프에 한 번만 들어오고, 그 안에서는 화살표로 옮깁니다.
   const tabStop = stop !== null && byKey.has(stop) ? stop : (center ?? scene.nodes[0]?.key)
+  // 누른 버튼이나 점이 사라지면 초점을 그래프로 옮겨 키보드로 이어 갈 수 있게 합니다.
+  useEffect(() => {
+    if (!docOpen && tabStop && document.activeElement === document.body) nodeRefs.current.get(tabStop)?.focus({ preventScroll: true })
+    // 보는 장면이 바뀔 때만 살핍니다.
+  }, [scene])
   const onKeyDown = (event: KeyboardEvent, node: SceneNode) => {
     if (event.ctrlKey || event.altKey || event.metaKey) return
     if (event.key === 'Enter' || event.key === ' ') {
@@ -392,7 +402,7 @@ export function GraphView({ ref, index, now, onChange, layout, model, matched, o
                   aria-label={
                     doc
                       ? `${doc.title}, 이어진 문서 ${index.degree(doc.id)}개${isCenter ? ', 누르면 문서가 열립니다' : ''}`
-                      : `${tag === null ? '다른 팩' : tag || '팩에 없는 문서'} ${folded.length}개 더 펼치기`
+                      : `${bundleName(tag)} ${folded.length}개 더 펼치기`
                   }
                   className="graph-node cursor-pointer outline-none"
                   style={{ opacity: `calc(var(--enter, 1) * ${alphaOf(node)})` }}
@@ -419,8 +429,8 @@ export function GraphView({ ref, index, now, onChange, layout, model, matched, o
                 </g>
               )
             })}
-            {ready && (
-              <Names scene={scene} k={still.k} hot={hot} center={center} neighbors={neighbors} index={index} all={allNames} matched={matched} />
+            {titles && (
+              <Names names={titles.names} />
             )}
           </g>
         </svg>
@@ -462,6 +472,11 @@ export function GraphView({ ref, index, now, onChange, layout, model, matched, o
         <span>
           점 {scene.nodes.length}개 · 선 {scene.lines.length}개를 보고 있습니다
         </span>
+        {allNames && titles && titles.placed < titles.wanted && (
+          <span>
+            제목은 {titles.wanted}개 중 {titles.placed}개를 적었습니다. 확대하면 더 보입니다
+          </span>
+        )}
         <span className="flex items-center gap-3">
           <svg width="34" height="10" viewBox="0 0 34 10" aria-hidden className="text-mauve">
             <line x1="0" y1="2" x2="34" y2="2" stroke="currentColor" strokeWidth="1" />
@@ -524,61 +539,20 @@ function LinePath({ line, hot, dim }: { line: Line; hot: string | null; dim: boo
   )
 }
 
-interface NamesProps {
-  scene: Scene
-  k: number
-  hot: string | null
-  center: string | null
-  neighbors: ReadonlyMap<string, Set<string>>
-  index: GraphIndex
-  all: boolean
-  matched: ReadonlySet<string> | null
+const NAME_STYLE = {
+  main: { fontWeight: 700, fill: 'var(--text)' },
+  pack: { fontWeight: 600, fill: 'var(--accent-text)' },
+  title: { fontWeight: 400, fill: 'var(--sub)' },
 }
 
-/** 이름은 화면에서 늘 같은 크기로 적고, 다른 점이나 이름과 겹치면 뺍니다. */
-function Names({ scene, k, hot, center, neighbors, index, all, matched }: NamesProps) {
-  const size = FONT / k
-  const titleOf = (node: SceneNode) => index.docs.get(node.docId!)!.title
-  const taken = scene.nodes.map((n) => ({ left: n.x - n.radius, top: n.y - n.radius, right: n.x + n.radius, bottom: n.y + n.radius, key: n.key }))
-  const labels: { key: string; x: number; y: number; text: string; size: number; weight: number; fill: string }[] = []
-  const put = (key: string, x: number, y: number, name: string, room: number, style: { size?: number; weight: number; fill: string }, force: boolean) => {
-    const large = size * (style.size ?? 1)
-    const text = clipText(name, room, FONT)
-    const half = (textWidth(text) * large) / 2
-    const box = { left: x - half, top: y - large * 0.9, right: x + half, bottom: y + large * 0.3, key }
-    if (!force && taken.some((t) => t.key !== key && box.left < t.right && box.right > t.left && box.top < t.bottom && box.bottom > t.top)) return
-    taken.push(box)
-    labels.push({ key, x, y, text, size: large, weight: style.weight, fill: style.fill })
-  }
-
-  const hotNode = hot === null ? undefined : scene.nodes.find((n) => n.key === hot)
-  const centerNode = center === null ? undefined : scene.nodes.find((n) => n.key === center)
-  if (hotNode) {
-    const name = hotNode.docId !== null ? titleOf(hotNode) : `${hotNode.tag === null ? '다른 팩' : hotNode.tag || '팩에 없는 문서'} ${hotNode.folded.length}개 더`
-    put(hotNode.key, hotNode.x, hotNode.y + hotNode.radius + size * 1.2, name, 320, { weight: 700, fill: 'var(--text)' }, true)
-  }
-  if (centerNode && centerNode !== hotNode) {
-    put(centerNode.key, centerNode.x, centerNode.y + centerNode.radius + size * 1.5, titleOf(centerNode), 220, { size: 1.1, weight: 700, fill: 'var(--text)' }, !hotNode)
-  }
-  for (const { tag, nodes } of scene.areas) {
-    const x = nodes.reduce((sum, n) => sum + n.x, 0) / nodes.length
-    const y = Math.min(...nodes.map((n) => n.y - n.radius)) - size * 0.9
-    put(`area ${tag}`, x, y, tag, 240, { size: 1.08, weight: 600, fill: 'var(--accent-text)' }, true)
-  }
-  const near = all ? null : hot !== null ? neighbors.get(hot) : center !== null ? neighbors.get(center) : null
-  const rest = scene.nodes
-    .filter((n) => n.docId !== null && n !== hotNode && n !== centerNode)
-    .filter((n) => (matched && !hotNode ? matched.has(n.docId!) : !near || near.has(n.key)))
-    .sort((a, b) => b.radius - a.radius)
-  for (const node of rest) put(node.key, node.x, node.y + node.radius + size * 1.15, titleOf(node), 130, { weight: 400, fill: 'var(--sub)' }, all)
-
+const Names = memo(function Names({ names }: { names: Name[] }) {
   return (
     <g aria-hidden textAnchor="middle" className="pointer-events-none" style={{ paintOrder: 'stroke' }} strokeLinejoin="round">
-      {labels.map((l) => (
-        <text key={l.key} x={l.x} y={l.y} fontSize={l.size} fontWeight={l.weight} fill={l.fill} stroke="var(--bg)" strokeWidth={l.size * 0.3}>
-          {l.text}
+      {names.map(({ key, kind, x, y, text, size }) => (
+        <text key={key} x={x} y={y} fontSize={size} {...NAME_STYLE[kind]} stroke="var(--bg)" strokeWidth={size * 0.3}>
+          {text}
         </text>
       ))}
     </g>
   )
-}
+})

@@ -28,6 +28,9 @@ export interface Scene {
 }
 
 const BUNDLE_RADIUS = 19
+/** 점의 지름과, 많이 이어진 문서에서 더 커지는 만큼 */
+const DOT = 13
+const DOT_GROWTH = 12
 const GOLDEN = 2.4
 /** 자리를 고쳐 잡는 횟수. 늘려도 모양은 거의 같고 여는 시간만 늘어납니다. */
 const TICKS = 110
@@ -65,7 +68,7 @@ export function createSceneLayout(): SceneLayout {
         docId: id,
         folded: [],
         tag: index.home(id),
-        radius: (13 + Math.min(index.degree(id), 7) * 1.7) / 2 + (id === now.center ? 4 : 0),
+        radius: (DOT + index.weight(id) * DOT_GROWTH) / 2 + (id === now.center ? 4 : 0),
         x: 0,
         y: 0,
         from: { x: 0, y: 0 },

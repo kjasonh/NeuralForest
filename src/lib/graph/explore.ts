@@ -16,6 +16,9 @@ const FIRST = 24
 const FEW = 16
 const MORE = 12
 
+/** 이어진 문서가 이보다 적은 보관함에서는 이 수를 가장 많은 것으로 봅니다. */
+const FULL_DEGREE = 7
+
 export type Start = { doc: string } | { tag: string }
 
 interface Step {
@@ -37,6 +40,8 @@ export interface GraphIndex {
   /** 이어진 문서를 많이 겹치는 순서로 */
   near: (id: string) => { id: string; shared: number }[]
   degree: (id: string) => number
+  /** 이 보관함에서 이어진 문서가 많은 정도. 0부터 1까지입니다. (OP-04) */
+  weight: (id: string) => number
   shared: (a: string, b: string) => number
   /** 대표 팩. 없으면 빈 글자입니다. */
   home: (id: string) => string
@@ -60,12 +65,17 @@ export function createIndex(
     add(target, source, shared.length)
   }
   const home = (id: string) => homes.get(id)?.name ?? ''
+  const degree = (id: string) => around.get(id)?.size ?? 0
+  // 유난히 많이 이어진 몇 개 때문에 나머지가 모두 작아지지 않게 상위 5%의 수를 기준으로 삼습니다.
+  const degrees = docs.map((d) => degree(d.id)).sort((a, b) => a - b)
+  const most = Math.max(FULL_DEGREE, degrees[Math.floor(degrees.length * 0.95)] ?? 0)
   const sorted = new Map<string, { id: string; shared: number }[]>()
   return {
     docs: new Map(docs.map((d) => [d.id, d])),
     packs,
     home,
-    degree: (id) => around.get(id)?.size ?? 0,
+    degree,
+    weight: (id) => Math.min(1, degree(id) / most),
     shared: (a, b) => around.get(a)?.get(b) ?? 0,
     near(id) {
       let list = sorted.get(id)

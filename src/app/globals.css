@@ -306,7 +306,7 @@
 
 @keyframes pulse-soft {
   50% {
-    opacity: 0.45;
+    color: var(--text);
   }
 }
 
