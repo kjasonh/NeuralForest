@@ -1,15 +1,10 @@
-import dynamic from 'next/dynamic'
 import Link from 'next/link'
+import { ExampleGraph } from '@/components/ExampleGraph'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import { Button } from '@/components/ui/button'
-import { EXAMPLE_LINKS, EXAMPLE_NODES } from '@/lib/example-graph'
 import type { LibraryStatus } from '@/lib/documents/use-documents'
 import type { Theme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
-
-const GraphCanvas = dynamic(() => import('@/components/GraphCanvas').then((m) => m.GraphCanvas), {
-  ssr: false,
-})
 
 const MAIN_BUTTON = 'h-12 rounded-md bg-rose px-7 text-[15px] font-semibold text-rose-ink hover:bg-pink'
 
@@ -52,10 +47,8 @@ export function StartScreen({ theme, onToggleTheme, onOpenSamples, onRetry, stat
         aria-hidden
         className="absolute inset-y-0 right-0 hidden w-[64%] md:block"
       >
-        {/* 로그인한 사람은 바로 보관함으로 가므로 장식을 받지 않습니다. */}
-        {status !== 'checking' && (
-          <GraphCanvas nodes={EXAMPLE_NODES} links={EXAMPLE_LINKS} theme={theme} decorative fitPadding={70} />
-        )}
+        {/* 로그인한 사람은 바로 보관함으로 가므로 장식을 그리지 않습니다. */}
+        {status !== 'checking' && <ExampleGraph />}
       </div>
 
       <main className="relative z-10 flex h-full flex-col justify-center px-6 sm:px-12 lg:pl-[101px]">

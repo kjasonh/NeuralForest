@@ -185,7 +185,7 @@ describe('대표 팩 (CP-04)', () => {
 })
 
 describe('화면에 그릴 모양', () => {
-  const big = (id: string, ...tags: string[]): BigPack => ({ id, tags, locked: false, name: null, color: 0 })
+  const big = (id: string, ...tags: string[]): BigPack => ({ id, tags, locked: false, name: null, color: 0, covers: [] })
 
   it('큰 팩이 정해지지 않은 태그는 아직 팩으로 보이지 않는다', () => {
     const model = buildPackModel(samples, [big('a', '통계', '실험설계', '사라진 태그')])

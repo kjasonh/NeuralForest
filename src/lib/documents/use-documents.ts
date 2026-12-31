@@ -62,7 +62,7 @@ const withAiLock = (work: () => Promise<void>) => navigator.locks.request('neura
 /** 큰 팩에 들지 않은 팩이 있거나 대표 팩이 맞지 않으면 다시 맞춰야 합니다. 맞추다 끊긴 때를 위한 확인입니다. */
 function isUnsorted(docs: Doc[], packs: BigPack[]): boolean {
   const members = cardPacks(docs)
-  const placed = new Set(packs.flatMap((g) => g.tags))
+  const placed = new Set(packs.flatMap((g) => g.covers.map((c) => c.tag)))
   return [...members.keys()].some((name) => !placed.has(name)) || docs.some((d) => needsHome(d, members, false))
 }
 

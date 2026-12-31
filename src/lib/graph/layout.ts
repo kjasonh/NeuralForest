@@ -1,113 +1,145 @@
-import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY } from 'd3-force'
-import type { DocLink } from '@/lib/documents/types'
+import { forceCollide, forceManyBody, forceSimulation, forceX, forceY } from 'd3-force'
+import { bundleNode, bundlesOf, docNode, linesOf, type Explore, type GraphIndex, type Line } from './explore'
 import type { Point } from './types'
 
 /*
- * 점의 자리를 정합니다. (GR-01) 같은 문서와 연결이면 늘 같은 그림이 나옵니다.
- * 태그를 고치면 연결이 바뀐 점만 움직이고, 나머지는 제자리에 둡니다.
+ * 점의 자리를 정합니다. 같은 팩의 점끼리 모으고, 이미 보이던 점은 되도록 그 자리에 둡니다.
  */
 
-type Positions = ReadonlyMap<string, Point>
-type Neighbors = Map<string, Set<string>>
-
-interface Previous {
-  positions: Positions
-  neighbors: Neighbors
+export interface SceneNode extends Point {
+  key: string
+  /** 접은 묶음이면 null입니다. */
+  docId: string | null
+  /** 묶음에 든 문서. 문서 점이면 비어 있습니다. */
+  folded: string[]
+  /** 모인 팩의 이름 */
+  tag: string | null
+  radius: number
+  /** 나타날 때 출발하는 자리 */
+  from: Point
+  isNew: boolean
 }
 
-interface SimNode extends Point {
-  id: string
-  fx?: number
-  fy?: number
-  home?: Point
-  /** 0이면 자유롭게 움직이고, 클수록 원래 자리에 머뭅니다. */
-  hold: number
+export interface Scene {
+  nodes: SceneNode[]
+  lines: Line[]
+  /** 팩마다 모인 점 */
+  areas: { tag: string; nodes: SceneNode[] }[]
 }
 
-function toNeighbors(ids: string[], links: DocLink[]): Neighbors {
-  const neighbors: Neighbors = new Map(ids.map((id) => [id, new Set()]))
-  for (const { source, target } of links) {
-    neighbors.get(source)?.add(target)
-    neighbors.get(target)?.add(source)
-  }
-  return neighbors
+const BUNDLE_RADIUS = 19
+const GOLDEN = 2.4
+/** 자리를 고쳐 잡는 횟수. 늘려도 모양은 거의 같고 여는 시간만 늘어납니다. */
+const TICKS = 110
+const COOLING = 1 - 0.001 ** (1 / TICKS)
+
+interface Area extends Point {
+  tag: string | null
+  nodes: SceneNode[]
+  radius: number
 }
 
-/** 두 이웃 묶음이 얼마나 같은지 0~1로 나타냅니다. */
-function similarity(a: Set<string>, b: Set<string>): number {
-  if (a.size === 0 && b.size === 0) return 1
-  let shared = 0
-  for (const id of a) if (b.has(id)) shared++
-  return shared / (a.size + b.size - shared)
+export interface SceneLayout {
+  arrange(index: GraphIndex, now: Explore): Scene
 }
 
-const average = (points: Point[]): Point => ({
-  x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
-  y: points.reduce((sum, p) => sum + p.y, 0) / points.length,
-})
-
-function computeLayout(ids: string[], links: DocLink[], neighbors: Neighbors, previous: Previous | null): Positions {
-  const kept = previous ? ids.filter((id) => previous.positions.has(id)).length : 0
-  // 새 문서가 더 많으면 처음부터 다시 배치하는 편이 보기 좋습니다.
-  const base = previous && kept >= ids.length - kept ? previous : null
-
-  const nodes = ids.map((id, i): SimNode => {
-    const around = neighbors.get(id) ?? new Set()
-    const home = base?.positions.get(id)
-    if (base && home) {
-      const same = similarity(around, base.neighbors.get(id) ?? new Set())
-      if (same === 1) return { id, ...home, fx: home.x, fy: home.y, hold: 1 }
-      return { id, ...home, home, hold: same }
-    }
-    // 새 점은 이어진 문서 옆에서 시작합니다. 각도를 달리해 같은 자리에 겹치지 않게 합니다.
-    const angle = i * 2.4
-    const near = [...around].flatMap((n) => base?.positions.get(n) ?? [])
-    const center = near.length > 0 ? average(near) : { x: 0, y: 0 }
-    const distance = near.length > 0 ? 60 : 30 * Math.sqrt(i + 1)
-    return { id, x: center.x + distance * Math.cos(angle), y: center.y + distance * Math.sin(angle), hold: 0 }
-  })
-
-  if (nodes.every((n) => n.fx !== undefined)) return new Map(nodes.map(({ id, x, y }) => [id, { x, y }]))
-
-  // 문서가 많을수록 되풀이를 줄여 화면이 멈추지 않게 합니다.
-  const ticks = Math.round(Math.min(300, Math.max(60, 30000 / nodes.length)))
-  forceSimulation(nodes)
-    .force(
-      'link',
-      forceLink<SimNode, { source: string; target: string }>(links.map(({ source, target }) => ({ source, target })))
-        .id((n) => n.id)
-        .distance(130),
-    )
-    .force('charge', forceManyBody().strength(-700).distanceMax(700))
-    .force('collide', forceCollide(42))
-    // 화면이 가로로 길어 세로로 더 모읍니다. 떨어진 묶음이 멀리 날아가지 않게도 합니다.
-    .force('x', forceX<SimNode>((n) => n.home?.x ?? 0).strength((n) => (n.home ? n.hold * 0.8 : 0.05)))
-    .force('y', forceY<SimNode>((n) => n.home?.y ?? 0).strength((n) => (n.home ? n.hold * 0.8 : 0.1)))
-    .alphaDecay(1 - 0.001 ** (1 / ticks))
-    .stop()
-    .tick(ticks)
-
-  return new Map(nodes.map(({ id, x, y }) => [id, { x, y }]))
-}
-
-export interface GraphLayout {
-  update(ids: string[], links: DocLink[]): Positions
-}
-
-/** 앞에서 정한 자리를 기억하는 배치입니다. 문서와 그래프를 오가도 점의 자리가 그대로입니다. */
-export function createGraphLayout(): GraphLayout {
-  let key = ''
-  let previous: Previous | null = null
+/** 앞에서 정한 자리를 기억하는 배치입니다. 카드팩과 그래프를 오가도 점의 자리가 그대로입니다. */
+export function createSceneLayout(): SceneLayout {
+  let places = new Map<string, Point>()
+  let anchors = new Map<string | null, Point>()
+  let start = ''
+  let last: { index: GraphIndex; now: Explore; scene: Scene } | null = null
 
   return {
-    update(ids, links) {
-      const nextKey = JSON.stringify([ids, links.map((l) => [l.source, l.target])])
-      if (previous && nextKey === key) return previous.positions
-      const neighbors = toNeighbors(ids, links)
-      const positions = computeLayout(ids, links, neighbors, previous)
-      key = nextKey
-      previous = { positions, neighbors }
-      return positions
+    arrange(index, now) {
+      if (last?.index === index && last.now === now) return last.scene
+      const startKey = JSON.stringify(now.from)
+      if (startKey !== start) {
+        places = new Map()
+        anchors = new Map()
+        start = startKey
+      }
+      const bundles = bundlesOf(index, now)
+      const nodes: SceneNode[] = [...now.shown.keys()].map((id) => ({
+        key: docNode(id),
+        docId: id,
+        folded: [],
+        tag: index.home(id),
+        radius: (13 + Math.min(index.degree(id), 7) * 1.7) / 2 + (id === now.center ? 4 : 0),
+        x: 0,
+        y: 0,
+        from: { x: 0, y: 0 },
+        isNew: false,
+      }))
+      for (const { tag, docs } of bundles) {
+        nodes.push({ key: bundleNode(tag), docId: null, folded: docs, tag, radius: BUNDLE_RADIUS, x: 0, y: 0, from: { x: 0, y: 0 }, isNew: false })
+      }
+
+      const byTag = new Map<string | null, SceneNode[]>()
+      for (const node of nodes) byTag.set(node.tag, [...(byTag.get(node.tag) ?? []), node])
+      const middle = now.center !== null ? index.home(now.center) : 'tag' in now.from ? now.from.tag : ''
+      const areas = [...byTag]
+        .sort((a, b) => b[1].length - a[1].length)
+        .map(([tag, list], i): Area => {
+          const angle = i * GOLDEN
+          const first = tag === middle ? { x: 0, y: 0 } : { x: Math.cos(angle) * 300, y: Math.sin(angle) * 190 }
+          return { tag, nodes: list, radius: 30 * Math.sqrt(list.length) + 44, ...(anchors.get(tag) ?? first) }
+        })
+      // 화면이 가로로 길어 세로로 더 모읍니다.
+      forceSimulation(areas)
+        .alphaDecay(COOLING)
+        .force('apart', forceCollide<Area>((a) => a.radius).strength(1).iterations(3))
+        .force('x', forceX<Area>(0).strength((a) => (a.tag === middle ? 0.2 : 0.05)))
+        .force('y', forceY<Area>(0).strength((a) => (a.tag === middle ? 0.25 : 0.11)))
+        .stop()
+        .tick(TICKS)
+      anchors = new Map(areas.map(({ tag, x, y }) => [tag, { x, y }]))
+
+      nodes.forEach((node, i) => {
+        const area = anchors.get(node.tag)!
+        const before = places.get(node.key)
+        const via = node.docId !== null ? now.shown.get(node.docId) : null
+        node.isNew = !before
+        node.from = before ?? (via ? places.get(docNode(via)) : undefined) ?? area
+        node.x = before?.x ?? area.x + Math.cos(i * GOLDEN) * 30
+        node.y = before?.y ?? area.y + Math.sin(i * GOLDEN) * 30
+      })
+      forceSimulation(nodes)
+        .alphaDecay(COOLING)
+        .force('apart', forceCollide<SceneNode>((n) => n.radius + 15).iterations(2))
+        .force('x', forceX<SceneNode>((n) => anchors.get(n.tag)!.x).strength(0.16))
+        .force('y', forceY<SceneNode>((n) => anchors.get(n.tag)!.y).strength(0.16))
+        .force('push', forceManyBody().strength(-60).distanceMax(160))
+        .stop()
+        .tick(TICKS)
+      places = new Map(nodes.map(({ key, x, y }) => [key, { x, y }]))
+
+      const scene: Scene = {
+        nodes,
+        lines: linesOf(index, now, bundles),
+        areas: areas.flatMap(({ tag, nodes: list }) => (tag ? [{ tag, nodes: list }] : [])),
+      }
+      last = { index, now, scene }
+      return scene
     },
   }
+}
+
+/** 점들을 감싸는 가장 작은 볼록한 테두리입니다. */
+export function hull(points: Point[]): Point[] {
+  if (points.length < 3) return points
+  const sorted = [...points].sort((a, b) => a.x - b.x || a.y - b.y)
+  const half = (list: Point[]) => {
+    const edge: Point[] = []
+    for (const p of list) {
+      while (edge.length > 1) {
+        const [a, b] = edge.slice(-2)
+        if ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) > 0) break
+        edge.pop()
+      }
+      edge.push(p)
+    }
+    return edge.slice(0, -1)
+  }
+  return [...half(sorted), ...half(sorted.reverse())]
 }

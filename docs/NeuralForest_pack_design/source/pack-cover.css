@@ -1,0 +1,14 @@
+/* 상자 색 하나(--box-light, --box-dark)에서 카드팩의 모든 색이 나온다.
+   min()은 원래 진한 상자 색에서 나무와 땅이 튀지 않게 막는 상한이다. */
+.pack {
+  --pack-bg:         light-dark(oklch(from var(--box-light) calc(l + .005) min(c * 1.25, .045) h), oklch(from var(--box-dark) calc(l + .02) min(c * 1.35, .045) h));
+  --pack-hill-back:  light-dark(oklch(from var(--box-light) calc(l - .055) min(c * 1.75, .06) h),  oklch(from var(--box-dark) calc(l + .07) min(c * 1.45, .05) h));
+  --pack-hill-front: light-dark(oklch(from var(--box-light) calc(l - .12) min(c * 2.25, .077) h),  oklch(from var(--box-dark) calc(l + .13) min(c * 1.55, .055) h));
+  --pack-moon:       light-dark(#fffdfb, var(--pack-hill-front));
+  --tree-leaf:       light-dark(oklch(from var(--box-light) calc(l - .2) min(c * 2.6, .09) h),     oklch(from var(--box-dark) calc(l + .31) min(c * 1.35, .048) h));
+  --tree-ink:        light-dark(oklch(from var(--box-light) .44 min(c * 3, .1) h),                 oklch(from var(--box-dark) .93 min(c * .7, .03) h));
+  --pack-text:       light-dark(#262327, #f0edef);
+}
+.pack text { fill: var(--pack-text); text-anchor: middle; }
+.pack .pack-name { font-weight: 600; }
+.pack .pack-count { font-size: 8.8px; opacity: .8; }

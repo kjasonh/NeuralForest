@@ -2,82 +2,94 @@ import { describe, expect, it } from 'vitest'
 import data from '@/lib/documents/sample-data.json'
 import { buildLinks } from '@/lib/documents/rules'
 import type { Doc } from '@/lib/documents/types'
-import { createGraphLayout } from './layout'
+import { bigPacks, buildPackModel } from '@/lib/packs/rules'
+import { bundlesOf, createIndex, docNode, goBack, linesOf, MAX_LINES, MAX_POINTS, moveTo, prune, startAt, unfold, type Explore } from './explore'
+import { createSceneLayout, hull } from './layout'
 import { nextNodeId } from './navigate'
-import type { Point } from './types'
 
-const samples = data.map(
-  (d): Doc => ({
-    id: d.id,
-    title: d.title,
-    type: 'md',
-    file: '',
-    hash: d.hash,
-    addedAt: d.addedAt,
-    status: 'done',
-    tags: d.tags.map((name) => ({ name, source: 'ai' })),
-    pages: [],
-    pageCount: 1, excerpt: '', summary: '', home: null, tierPick: null, hasPreview: false,
-  }),
-)
-const withTag = (docs: Doc[], id: string, name: string) =>
-  docs.map((d): Doc => (d.id === id ? { ...d, tags: [...d.tags, { name, source: 'manual' }] } : d))
-const run = (layout: ReturnType<typeof createGraphLayout>, docs: Doc[]) =>
-  layout.update(
-    docs.map((d) => d.id),
-    buildLinks(docs),
-  )
-const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
-const gaps = (points: Point[]) => points.flatMap((a, i) => points.slice(i + 1).map((b) => distance(a, b)))
+const doc = (id: string, ...names: string[]) =>
+  ({ id, home: null, tags: names.map((name) => ({ name, source: 'ai' })) }) as unknown as Doc
+function indexOf(docs: Doc[]) {
+  let n = 0
+  const model = buildPackModel(docs, bigPacks(docs, [], () => `g${n++}`).map((g) => ({ ...g, name: null, color: 0, covers: [] })))
+  return createIndex(docs, buildLinks(docs), model.packs, model.homes)
+}
+const samples = data.map((d) => doc(d.id, ...d.tags))
+const small = indexOf(samples)
+/** 태그 40개를 셋씩 붙인 문서 1,000개 */
+const many = Array.from({ length: 1000 }, (_, i) => doc(`d${i}`, `t${i % 40}`, `t${(i * 7) % 40}`, `t${(i * 13 + 5) % 40}`))
+const large = indexOf(many)
 
-describe('자동 배치', () => {
-  it('같은 자료면 같은 그림이고, 점이 겹치지 않는다', () => {
-    const first = run(createGraphLayout(), samples)
-    expect(run(createGraphLayout(), samples)).toEqual(first)
-    expect(first.size).toBe(13)
-    expect(Math.min(...gaps([...first.values()]))).toBeGreaterThan(60)
-  })
-
-  it('태그 하나를 붙이면 그 점만 크게 움직인다', () => {
-    const layout = createGraphLayout()
-    const before = run(layout, samples)
-    const after = run(layout, withTag(samples, 'doc-13', '통계'))
-    const moved = (id: string) => distance(before.get(id)!, after.get(id)!)
-    for (const { id } of samples) {
-      if (['doc-1', 'doc-5', 'doc-6', 'doc-12'].includes(id)) expect(moved(id)).toBeLessThan(80)
-      else if (id !== 'doc-13') expect(moved(id)).toBe(0)
+describe('조금씩 펼치는 그래프 (GR-01~03)', () => {
+  it('문서가 1,000개여도 점과 선이 상한을 넘지 않고, 어디를 눌러도 같다', () => {
+    const layout = createSceneLayout()
+    let now: Explore = startAt(large, { tag: 't3' })
+    for (let turn = 0; turn < 12; turn++) {
+      const scene = layout.arrange(large, now)
+      expect(scene.nodes.length).toBeLessThanOrEqual(MAX_POINTS)
+      expect(scene.lines.length).toBeLessThanOrEqual(MAX_LINES)
+      expect(new Set(scene.nodes.map((n) => n.key)).size).toBe(scene.nodes.length)
+      expect(scene.nodes.every((n) => Number.isFinite(n.x) && Number.isFinite(n.y))).toBe(true)
+      const bundle = bundlesOf(large, now)[0]
+      now = turn % 3 === 2 && bundle ? unfold(large, now, bundle.docs) : moveTo(large, now, [...now.shown.keys()][(turn * 5) % now.shown.size])
+      if (now.center !== null) expect(now.shown.has(now.center)).toBe(true)
     }
-    // 새로 이어진 문서 가까이로 옵니다.
-    const toStats = (p: Map<string, Point>) => distance(p.get('doc-13')!, p.get('doc-12')!)
-    expect(toStats(after as Map<string, Point>)).toBeLessThan(toStats(before as Map<string, Point>))
   })
 
-  it('문서를 더 넣어도 연결이 그대로인 점은 움직이지 않는다', () => {
-    const layout = createGraphLayout()
-    const before = run(layout, samples)
-    const added: Doc = { ...samples[1], id: 'new', tags: [{ name: '논문작성', source: 'ai' }] }
-    const after = run(layout, [added, ...samples])
-    expect(after.get('doc-12')).toEqual(before.get('doc-12'))
-    expect(Math.min(...gaps([...after.values()]))).toBeGreaterThan(40)
+  it('보이는 문서와 접은 묶음을 더하면 가운데 문서와 이어진 문서가 모두 있다', () => {
+    const now = startAt(large, { doc: 'd17' })
+    const all = new Set([...now.shown.keys(), ...bundlesOf(large, now).flatMap((b) => b.docs)])
+    expect(large.near('d17').every((n) => all.has(n.id))).toBe(true)
   })
 
-  it('문서가 0개나 1개여도 멈추지 않는다', () => {
-    const layout = createGraphLayout()
-    expect(run(layout, []).size).toBe(0)
-    const [only] = run(layout, samples.slice(0, 1)).values()
-    expect(Number.isFinite(only.x) && Number.isFinite(only.y)).toBe(true)
+  it('작은 보관함에서는 이어진 문서를 모두 펼치고, 많이 겹치는 문서가 먼저다', () => {
+    const now = startAt(small, { doc: 'doc-12' })
+    expect(small.near('doc-12')[0].id).toBe('doc-6')
+    expect([...now.shown.keys()].sort()).toEqual(['doc-12', ...small.near('doc-12').map((n) => n.id)].sort())
+    expect(bundlesOf(small, now)).toEqual([])
+    expect(linesOf(small, now, []).filter((l) => l.mine)).toHaveLength(small.degree('doc-12'))
   })
 
-  // 보통 0.5초쯤 걸립니다. PC가 바쁠 때를 생각해 심하게 느려진 경우만 잡습니다.
-  it('문서 500개를 배치해도 오래 멈추지 않는다', () => {
-    const many = Array.from({ length: 500 }, (_, i): Doc => ({
-      ...samples[0],
-      id: `d${i}`,
-      tags: [{ name: `t${i % 60}`, source: 'ai' }],
-    }))
-    const start = performance.now()
-    run(createGraphLayout(), many)
-    expect(performance.now() - start).toBeLessThan(5000)
+  it('한 단계 뒤로 가면 앞의 모습 그대로다', () => {
+    const first = startAt(small, { tag: '통계' })
+    const [a, b] = [...first.shown.keys()]
+    const second = moveTo(small, first, a)
+    expect(goBack(moveTo(small, second, b))).toEqual(second)
+    expect(goBack(second)).toEqual(first)
+    expect(goBack(first)).toBe(first)
+  })
+
+  it('다른 문서로 옮겨도 이미 보이던 점은 가까이에 남는다', () => {
+    const layout = createSceneLayout()
+    const first = startAt(large, { tag: 't3' })
+    const before = new Map(layout.arrange(large, first).nodes.map((n) => [n.key, n]))
+    const after = layout.arrange(large, moveTo(large, first, [...first.shown.keys()][4]))
+    const kept = after.nodes.filter((n) => before.has(n.key))
+    expect(kept.length).toBeGreaterThan(15)
+    for (const node of kept) expect(node.from).toEqual({ x: before.get(node.key)!.x, y: before.get(node.key)!.y })
+    expect(createSceneLayout().arrange(large, first).nodes.map((n) => [n.x, n.y])).toEqual([...before.values()].map((n) => [n.x, n.y]))
+  })
+
+  it('지운 문서는 그래프와 되돌아갈 자리에서도 빠진다', () => {
+    const now = moveTo(small, startAt(small, { tag: '통계' }), 'doc-12')
+    expect(prune(small, now)).toBe(now)
+    const without = indexOf(samples.filter((d) => d.id !== 'doc-12'))
+    const next = prune(without, now)!
+    expect([next, ...next.trail].some((s) => s.center === 'doc-12' || s.shown.has('doc-12'))).toBe(false)
+    expect(prune(without, startAt(small, { doc: 'doc-12' }))).toBeNull()
+  })
+
+  it('이어진 문서가 없는 문서에서 시작해도 멈추지 않는다', () => {
+    const alone = indexOf([doc('a')])
+    const scene = createSceneLayout().arrange(alone, startAt(alone, { doc: 'a' }))
+    expect(scene.nodes.map((n) => n.key)).toEqual([docNode('a')])
+    expect(scene.areas).toEqual([])
+  })
+
+  it('팩을 감싸는 테두리는 안쪽 점을 뺀다', () => {
+    const square = [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }]
+    expect(hull([...square, { x: 2, y: 2 }, { x: 2, y: 0 }]).sort((a, b) => a.x - b.x || a.y - b.y)).toEqual([...square].sort((a, b) => a.x - b.x || a.y - b.y))
+    expect(hull([{ x: 1, y: 1 }])).toHaveLength(1)
   })
 })
 

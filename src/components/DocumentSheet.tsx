@@ -3,7 +3,8 @@ import { CardBottom, CardTop, Excerpt, frameStyle, type CardLook } from '@/compo
 import { MarkdownPages, PdfOriginal, ScanNote } from '@/components/Reader'
 import type { Doc } from '@/lib/documents/types'
 import { usePreview } from '@/lib/documents/use-preview'
-import { CARD } from '@/lib/packs/card'
+import { CARD, FACE, PANEL, pictureSpot, RIM, WINDOW } from '@/lib/packs/card'
+import { cn } from '@/lib/utils'
 import { clamp, isCalm, moveSpring, SPRINGS, substeps, type Value } from '@/lib/packs/motion'
 
 /*
@@ -36,9 +37,6 @@ interface Props {
 }
 
 const MARGIN = 24
-const RIM = 3
-/** 카드 안에서 첫 쪽 그림의 폭과 밀린 거리 (Card의 FirstPage와 같습니다) */
-const PICTURE = { width: 267, offset: 20 }
 const mix = (a: number, b: number, k: number) => a + (b - a) * k
 
 export function DocumentSheet({
@@ -84,9 +82,6 @@ export function DocumentSheet({
     const spring = closing ? SPRINGS.close : SPRINGS.open
     // 스크롤을 내린 채 닫아도 보던 곳에서 이어서 줄어듭니다.
     const scrolled = closing ? scroll.current!.scrollTop : 0
-    const heights = { top: top.current!.firstElementChild!, low: low.current!.firstElementChild! }
-    const topHeight = (heights.top as HTMLElement).offsetHeight
-    const lowHeight = (heights.low as HTMLElement).offsetHeight
     const chrome = [...area.querySelectorAll<HTMLElement>('[data-chrome]')]
     const world = area.querySelector<HTMLElement>('[data-world]')
     let from: Origin = { x: area.clientWidth / 2, y: area.clientHeight / 2, s: 0.1 }
@@ -107,7 +102,7 @@ export function DocumentSheet({
       const y = mix(y0, MARGIN, q)
       const w = mix(CARD.width * s, W - 2 * MARGIN, q)
       const h = mix(CARD.height * s, H - 2 * MARGIN, q)
-      const round = mix(14 * s, 16, q)
+      const round = mix(8 * s, 16, q)
       clip.current!.style.clipPath = `inset(${y}px ${W - x - w}px ${H - y - h}px ${x}px round ${round}px)`
 
       const paper = page.current!
@@ -115,6 +110,8 @@ export function DocumentSheet({
       if (done) {
         paper.style.transform = 'none'
         paper.style.opacity = '1'
+        paper.style.clipPath = ''
+        if (isPdf) clip.current!.style.backgroundColor = 'var(--desk)'
       } else {
         let px = 0
         let py = 0
@@ -122,10 +119,23 @@ export function DocumentSheet({
           px += e.offsetLeft
           py += e.offsetTop
         }
-        const inset = isPdf ? PICTURE.offset : 0
-        const start = ((isPdf ? PICTURE.width : CARD.width - 2 * RIM) * s) / Math.max(1, paper.offsetWidth)
-        const startX = x0 + (RIM - inset) * s
-        const startY = y0 + (RIM + topHeight - inset) * s
+        const paperWidth = Math.max(1, paper.offsetWidth)
+        const spot = isPdf ? pictureSpot(paper.offsetHeight / paperWidth) : { left: 0, top: 0, width: WINDOW.width }
+        const start = (spot.width * s) / paperWidth
+        const frame = isPdf ? FACE : WINDOW
+        const startX = x0 + (frame.left + spot.left) * s
+        const startY = y0 + (frame.top + spot.top) * s
+        if (isPdf) {
+          // 처음에는 카드에 보이던 만큼만 보이고, 커지면서 쪽 전체가 드러납니다.
+          const left = clamp(1 - q / 0.25, 0, 1)
+          const unit = paperWidth / spot.width
+          const cut = (edge: number) => `${Math.max(0, edge * unit * left)}px`
+          const right = spot.width + spot.left - FACE.width
+          const bottom = paper.offsetHeight / unit + spot.top - FACE.height
+          paper.style.clipPath = `inset(${cut(-spot.top)} ${cut(right)} ${cut(bottom)} ${cut(-spot.left)})`
+          const from = spot.left < 0 ? '#fff' : 'var(--card-face)'
+          clip.current!.style.backgroundColor = `color-mix(in srgb, var(--desk) ${(1 - left) * 100}%, ${from})`
+        }
         paper.style.transformOrigin = '0 0'
         paper.style.transform = `translate(${mix(startX, px, p) - px}px, ${mix(startY, py - scrolled, p) - py}px) scale(${mix(start, 1, p)})`
         paper.style.opacity = isPdf ? '1' : String(clamp((q - 0.13) / 0.17, 0, 1))
@@ -133,24 +143,19 @@ export function DocumentSheet({
 
       // 카드의 위아래 블록과 테두리, 카드 안의 글은 처음에 사라집니다.
       const size = s * (1 + 0.5 * q)
-      const pad = RIM * s * (1 - q)
+      const pad = PANEL.left * s * (1 - q)
+      const middle = x + (w - PANEL.width * size) / 2
       const fade = (element: HTMLElement) => {
         element.style.opacity = String(clamp(1 - q / 0.15, 0, 1))
         element.style.visibility = q > 0.16 ? 'hidden' : 'visible'
         return element.style
       }
       const head = fade(top.current!)
-      head.width = `${(w - 2 * pad) / size}px`
-      head.height = `${topHeight}px`
-      head.transform = `translate(${x + pad}px, ${y + pad}px) scale(${size})`
+      head.transform = `translate(${middle}px, ${y + pad}px) scale(${size})`
       const foot = fade(low.current!)
-      foot.width = `${(w - 2 * pad) / size}px`
-      foot.height = `${lowHeight}px`
-      foot.transform = `translate(${x + pad}px, ${y + h - pad - lowHeight}px) scale(${size})`
+      foot.transform = `translate(${middle}px, ${y + h - pad - PANEL.low * size}px) scale(${size})`
       const small = fade(mini.current!)
-      small.width = `${CARD.width - 2 * RIM}px`
-      small.height = `${CARD.height - 2 * RIM - topHeight - lowHeight}px`
-      small.transform = `translate(${mix(x0 + RIM * s, x, q)}px, ${mix(y0 + (RIM + topHeight) * s, y + 40, q)}px) scale(${s * (1 + 1.6 * q)})`
+      small.transform = `translate(${mix(x0 + WINDOW.left * s, x, q)}px, ${mix(y0 + WINDOW.top * s, y + 40, q)}px) scale(${s * (1 + 1.6 * q)})`
       const edge = fade(rim.current!)
       edge.transform = `translate(${x}px, ${y}px)`
       edge.width = `${w}px`
@@ -243,7 +248,7 @@ export function DocumentSheet({
         role="dialog"
         aria-modal="true"
         aria-label={doc.title}
-        className={`absolute inset-0 ${isPdf ? 'bg-desk' : 'bg-card-face'}`}
+        className={`absolute inset-0 ${isPdf ? '' : 'bg-card-face'}`}
         style={{ clipPath: 'inset(50%)' }}
       >
         <span tabIndex={0} onFocus={() => wrap(true)} />
@@ -274,18 +279,14 @@ export function DocumentSheet({
             {children}
           </div>
         </div>
-        <div ref={mini} aria-hidden className={`${piece} bg-card-face ${isPdf ? 'hidden' : ''}`}>
+        <div ref={mini} aria-hidden className={cn(piece, 'bg-card-face', isPdf && 'hidden')} style={{ width: WINDOW.width, height: WINDOW.height }}>
           <Excerpt doc={doc} />
         </div>
-        <div ref={top} aria-hidden className={piece}>
-          <div className="w-[226px]">
-            <CardTop title={doc.title} color={look.color} />
-          </div>
+        <div ref={top} aria-hidden className={piece} style={{ width: PANEL.width, height: PANEL.top }}>
+          <CardTop title={doc.title} color={look.color} />
         </div>
-        <div ref={low} aria-hidden className={piece}>
-          <div className="w-[226px]">
-            <CardBottom {...look} here={here} />
-          </div>
+        <div ref={low} aria-hidden className={piece} style={{ width: PANEL.width, height: PANEL.low }}>
+          <CardBottom {...look} here={here} />
         </div>
         <div ref={rim} aria-hidden className="card-rim pointer-events-none absolute top-0 left-0" style={frameStyle(look.tier)} />
         <span tabIndex={0} onFocus={() => wrap(false)} />

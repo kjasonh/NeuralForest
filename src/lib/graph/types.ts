@@ -5,7 +5,7 @@ export interface Point {
   y: number
 }
 
-/** 그래프가 그리는 점입니다. 문서 자료와 떼어 두어 시작 화면의 예시도 같은 그림을 씁니다. */
+/** 시작 화면의 예시 그래프가 그리는 점입니다. */
 export interface GraphNode extends Point {
   id: string
   title: string

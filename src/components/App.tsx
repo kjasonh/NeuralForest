@@ -25,7 +25,8 @@ import { DriveError } from '@/lib/drive/client'
 import { pickDriveFiles } from '@/lib/drive/picker'
 import { filesFromDrop, screenFiles, type Incoming, type ScreenedFiles } from '@/lib/import/files'
 import { summarizeImport } from '@/lib/import/summary'
-import { createGraphLayout } from '@/lib/graph/layout'
+import { createIndex, goBack, prune, startAt, type Explore, type GraphIndex, type Start } from '@/lib/graph/explore'
+import { createSceneLayout } from '@/lib/graph/layout'
 import { homeKey, isTop, navTo, parentOf, resolveNav, splitKey, TOP, type Nav } from '@/lib/packs/layout'
 import { buildPackModel, coreScores, tiers } from '@/lib/packs/rules'
 import { useTheme } from '@/lib/theme'
@@ -52,7 +53,8 @@ function Workspace() {
   const [drivePicker, setDrivePicker] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   // 그래프를 닫아도 점의 자리를 기억합니다.
-  const [layout] = useState(createGraphLayout)
+  const [layout] = useState(createSceneLayout)
+  const [wantedExplore, setExplore] = useState<Explore | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [selectedTags, setSelectedTags] = useState<string[]>([])
@@ -93,6 +95,19 @@ function Workspace() {
       }),
     )
   }, [docs, links, model, autoTiers])
+  // 문서의 이웃은 그래프를 처음 볼 때 한 번만 모읍니다.
+  const getIndex = useMemo(() => {
+    let made: GraphIndex | null = null
+    return () => (made ??= createIndex(docs, links, model.packs, model.homes))
+  }, [docs, links, model])
+  const index = view === 'graph' ? getIndex() : null
+  const explore = useMemo(() => {
+    if (!index || docs.length === 0) return null
+    const kept = wantedExplore && prune(index, wantedExplore)
+    if (kept) return kept
+    const biggest = [...model.packs].reduce<[string, unknown[]] | null>((a, b) => (a && a[1].length >= b[1].length ? a : b), null)
+    return startAt(index, biggest ? { tag: biggest[0] } : { doc: docs[0].id })
+  }, [index, wantedExplore, model, docs])
   const search = useBodySearch(query, store.searchBody, store.email !== null)
   const visibleDocs = useMemo(
     () => filterDocs(docs, query, selectedTags, search.hits),
@@ -159,7 +174,18 @@ function Workspace() {
     setSelectedId(splitKey(key).docId)
     setOpen({ key, origin: null, closing: false })
   }
-  /** 목록, 관련 문서, 그래프에서 엽니다. 지금 보기에서 바로 열립니다. */
+  const exploreFrom = (from: Start) => {
+    setExplore(startAt(getIndex(), from))
+    if ('doc' in from) setSelectedId(from.doc)
+    setView('graph')
+    setOpen(null)
+    setPeekId(null)
+  }
+  const changeExplore = (next: Explore) => {
+    setExplore(next)
+    if (next.center !== null) setSelectedId(next.center)
+  }
+  /** 관련 문서와 그래프에서 엽니다. 카드팩을 보고 있으면 그 문서의 팩으로 갑니다. */
   const openDoc = (id: string) => {
     if (view === 'packs') {
       setNav(navTo(model, id))
@@ -183,6 +209,12 @@ function Workspace() {
     })
   }
   const changeView = (next: View) => {
+    if (next === view) return
+    // 카드팩에서 보던 것에서 이어 갑니다. 이미 펼친 곳에 있으면 그대로 둡니다.
+    if (next === 'graph') {
+      if (nav.pack !== null) return exploreFrom({ tag: nav.pack })
+      if (selectedId !== null && currentDoc?.id === selectedId && !wantedExplore?.shown.has(selectedId)) return exploreFrom({ doc: selectedId })
+    }
     setView(next)
     setOpen(null)
     setPeekId(null)
@@ -198,12 +230,13 @@ function Workspace() {
       const target = event.target as Element
       if (openKey !== null) closeDoc()
       else if (view === 'packs' && !isTop(nav) && !target.closest('input, [role=menu]')) setNav(parentOf(nav))
+      else if (view === 'graph' && explore && explore.trail.length > 0 && !target.closest('input, [role=menu]')) changeExplore(goBack(explore))
       else return
       event.preventDefault()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [busy, openKey, closeDoc, view, nav])
+  }, [busy, openKey, closeDoc, view, nav, explore])
 
   const addFromDrive = async () => {
     setDrivePicker(true)
@@ -225,14 +258,6 @@ function Workspace() {
       setDrivePicker(false)
     }
   }
-
-  // 그래프로 바꿀 때 기다리지 않도록 첫 화면이 뜬 뒤에 미리 받아 둡니다.
-  const ready = store.status === 'ready'
-  useEffect(() => {
-    if (!ready) return
-    const timer = setTimeout(() => void import('@/components/GraphCanvas').catch(() => {}), 1500)
-    return () => clearTimeout(timer)
-  }, [ready])
 
   const pickFiles = useCallback(() => fileInput.current?.click(), [])
 
@@ -282,7 +307,7 @@ function Workspace() {
             onToggleTag={toggleTag}
             onClearFilters={clearFilters}
             selectedId={currentDoc?.id}
-            onSelect={openDoc}
+            onSelect={view === 'graph' && openKey === null ? (id) => exploreFrom({ doc: id }) : openDoc}
             onPeek={view === 'graph' ? setPeekId : undefined}
             className="max-md:absolute max-md:inset-y-12 max-md:bottom-7 max-md:z-20 max-md:shadow-none"
           />
@@ -307,23 +332,24 @@ function Workspace() {
                 onOpen={openCard}
                 onRename={store.renamePack}
                 onRecolor={store.recolorPack}
+                onExplore={(tag) => exploreFrom({ tag })}
               />
-            ) : (
+            ) : index && explore ? (
               <GraphView
                 ref={graphView}
-                docs={docs}
-                links={links}
+                index={index}
+                now={explore}
+                onChange={changeExplore}
                 layout={layout}
-                theme={theme}
-                currentId={currentDoc.id}
-                matchedIds={matchedIds}
+                model={model}
+                matched={matchedIds}
                 onOpen={openDoc}
                 looks={looks}
                 peekId={peekId}
                 onPeek={setPeekId}
                 docOpen={openKey !== null}
               />
-            )}
+            ) : null}
           </div>
           {open && openKey !== null && openLook && (
             <DocumentSheet

@@ -1,4 +1,6 @@
 import type { Doc, DocLink, Tag } from '@/lib/documents/types'
+import { placeCovers } from './cover'
+import { boxesOf, type PackBox } from './shelf'
 import type { BigPack, Home, TagGroup, Tier } from './types'
 
 /*
@@ -301,6 +303,8 @@ export interface PackModel {
   packs: Map<string, Doc[]>
   groups: BigPack[]
   groupOf: Map<string, BigPack>
+  /** 진열대에 놓을 순서 */
+  boxes: PackBox[]
   /** 문서 번호 → 화면에 쓸 대표 팩. 팩에 없는 문서는 없습니다. */
   homes: Map<string, Home>
   ties: PackTie[]
@@ -315,6 +319,8 @@ export function buildPackModel(docs: Doc[], saved: BigPack[]): PackModel {
     // 문서가 많은 카드팩이 큰 팩의 이름에서 앞에 옵니다.
     .map((g) => ({ ...g, tags: g.tags.filter((name) => all.has(name)).sort((a, b) => size(b) - size(a)) }))
     .filter((g) => g.tags.length > 0)
+    // 저장하기 전이라 표지가 없는 카드팩도 빠뜨리지 않습니다.
+    .map((g) => ({ ...g, covers: placeCovers(g.tags, g.covers) }))
   const groupOf = new Map(groups.flatMap((g) => g.tags.map((name) => [name, g] as const)))
   const packs = new Map([...all].filter(([name]) => groupOf.has(name)))
 
@@ -335,7 +341,5 @@ export function buildPackModel(docs: Doc[], saved: BigPack[]): PackModel {
       if (count) ties.push({ a, b, count })
     }
   })
-  return { packs, groups, groupOf, homes, ties, loose }
+  return { packs, groups, groupOf, boxes: boxesOf(groups), homes, ties, loose }
 }
-
-export const packName = (group: Pick<BigPack, 'name' | 'tags'>) => group.name ?? group.tags.join(' · ')

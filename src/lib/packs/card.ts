@@ -4,7 +4,21 @@ import type { Tag } from '@/lib/documents/types'
  * 카드 한 장에 들어갈 태그와 본문을 고릅니다. (디자인 명세서 4장, CP-06)
  */
 
-export const CARD = { width: 232, height: 344 }
+export const CARD = { width: 232, height: 400 }
+/** 등급 테두리의 두께 */
+export const RIM = 3
+/** 제목 판과 설명 판. 어느 문서든 높이가 같습니다. */
+export const PANEL = { left: 6, width: 220, top: 40, low: 111 }
+/** 테두리 안쪽 전체. PDF 그림을 여기에 깔고 판을 위에 띄웁니다. */
+export const FACE = { left: RIM, top: RIM, width: 226, height: 394 }
+/** 두 판 사이의 칸. MD 글이 들어갑니다. */
+export const WINDOW = { left: 6, top: 52, width: 220, height: 225 }
+
+/** FACE 안에서 첫 쪽 그림의 자리. 세로 쪽은 제목이 판에 가리지 않게 내리고, 가로 쪽은 두 판 사이의 가운데에 둡니다. */
+export function pictureSpot(ratio: number): { left: number; top: number; width: number } {
+  if (ratio >= 1) return { left: -20, top: 18, width: 267 }
+  return { left: 0, top: WINDOW.top - FACE.top + (WINDOW.height - FACE.width * ratio) / 2, width: FACE.width }
+}
 
 export interface Chip {
   name: string
@@ -12,7 +26,7 @@ export interface Chip {
   look: 'home' | 'none' | Tag['source']
 }
 
-const ROOM = 200
+const ROOM = 196
 const GAP = 5
 const CROWN = 15
 const MORE = 34

@@ -1,4 +1,5 @@
 import type { Doc } from '@/lib/documents/types'
+import { placeCovers } from './cover'
 import { pickColor } from './palette'
 import { bigPacks, cardPacks, comparedDocs, createHomeFinder, needsHome, saidHome, type HomeSource } from './rules'
 import type { BigPack, Home } from './types'
@@ -31,12 +32,16 @@ export async function organize({ docs, saved, changed, readTexts, newId }: Input
   const old = new Map(saved.map((g) => [g.id, g]))
   const packs: BigPack[] = []
   const used = saved.map((g) => g.color)
+  const members = cardPacks(docs)
+  const size = (tag: string) => members.get(tag)!.length
+  const trees = new Map(saved.flatMap((g) => g.covers.map((c) => [c.tag, c.tree] as const)))
   for (const group of bigPacks(docs, saved, newId)) {
     const before = old.get(group.id)
     // 색은 큰 팩이 생길 때 한 번만 고르고, 그 뒤로는 그 팩을 따라갑니다. (CP-03)
     const color = before?.color ?? pickColor(used)
     if (!before) used.push(color)
-    packs.push({ ...group, name: before?.name ?? null, color })
+    const covers = placeCovers([...group.tags].sort((a, b) => size(b) - size(a)), before?.covers ?? [], trees)
+    packs.push({ ...group, name: before?.name ?? null, color, covers })
   }
 
   const texts = new Map<string, string>()
@@ -49,7 +54,6 @@ export async function organize({ docs, saved, changed, readTexts, newId }: Input
   const withText = (list: OrganizeDoc[]): HomeSource[] =>
     list.map((d) => ({ id: d.id, title: d.title, tags: d.tags, text: texts.get(d.id) ?? '' }))
 
-  const members = cardPacks(docs)
   const packsOf = (doc: OrganizeDoc) => doc.tags.map((t) => t.name).filter((name) => members.has(name))
   const homes = new Map<string, Home | null>()
   const undecided: OrganizeDoc[] = []

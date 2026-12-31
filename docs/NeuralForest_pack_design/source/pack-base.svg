@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <!-- 은박: 가운데만 밝은 매끈한 은색 -->
+    <linearGradient id="pack-silver" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#c3cad1"/><stop offset=".25" stop-color="#dde2e6"/><stop offset=".5" stop-color="#f8fafb"/><stop offset=".75" stop-color="#dde2e6"/><stop offset="1" stop-color="#c3cad1"/>
+    </linearGradient>
+    <!-- 홀로 링 -->
+    <linearGradient id="pack-holo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f59fbb"/><stop offset=".2" stop-color="#f7d98a"/><stop offset=".4" stop-color="#9be0b8"/><stop offset=".6" stop-color="#86c4f3"/><stop offset=".8" stop-color="#b99bf2"/><stop offset="1" stop-color="#f59fbb"/>
+    </linearGradient>
+    <!-- 몸통: 옆선이 가운데로 1.2만큼 들어간다 -->
+    <clipPath id="pack-body">
+      <path d="M0 13H74C74 18.5 72.8 20.5 72.8 29V119.8C72.8 128.3 74 130.3 74 135.8H0C0 130.3 1.2 128.3 1.2 119.8V29C1.2 20.5 0 18.5 0 13z"/>
+    </clipPath>
+
+    <!-- 나무 뒤: 바탕, 달과 링, 뒤쪽 언덕 -->
+    <symbol id="pack-back" overflow="visible">
+      <g clip-path="url(#pack-body)">
+        <rect y="13" width="74" height="122.8" fill="var(--pack-bg)"/>
+        <circle cx="37" cy="81" r="28.6" fill="var(--pack-moon)" stroke="url(#pack-holo)" stroke-width="2.1"/>
+        <path d="M-8 115.7Q18.3 108 42.5 114.6T82 111.3V136H-8z" fill="var(--pack-hill-back)" style="transform:translateY(calc(var(--pack-hill-shift, 0) * 1px))"/>
+      </g>
+    </symbol>
+
+    <!-- 나무 앞: 앞쪽 땅, 은박 띠, 걸이 구멍, 칼집, 이음선, 테두리 -->
+    <symbol id="pack-front" overflow="visible">
+      <path d="M-8 123.4Q37 116.2 82 123.4V136H-8z" fill="var(--pack-hill-front)" clip-path="url(#pack-body)"/>
+      <path fill="url(#pack-silver)" fill-rule="evenodd" d="M.8 0H66L67.5 2.9L69 0H73.2Q74 0 74 .8V13H0V.8Q0 0 .8 0zM39.7 7.2a2.7 2.7 0 1 0-5.4 0a2.7 2.7 0 1 0 5.4 0z"/>
+      <path fill="url(#pack-silver)" d="M0 135.8H74V143.5Q74 144.3 73.2 144.3H69L67.5 141.4L66 144.3H.8Q0 144.3 0 143.5z"/>
+      <path d="M0 4H74M0 140.3H74" stroke="#8d97a1" stroke-opacity=".45" stroke-width=".4"/>
+      <path d="M0 13H74M0 135.8H74" stroke="#3a262c" stroke-opacity=".18" stroke-width=".5"/>
+      <path fill="none" stroke="#3a262c" stroke-opacity=".3" stroke-width=".55" d="M.8 0H66L67.5 2.9L69 0H73.2Q74 0 74 .8V13C74 18.5 72.8 20.5 72.8 29V119.8C72.8 128.3 74 130.3 74 135.8V143.5Q74 144.3 73.2 144.3H69L67.5 141.4L66 144.3H.8Q0 144.3 0 143.5V135.8C0 130.3 1.2 128.3 1.2 119.8V29C1.2 20.5 0 18.5 0 13V.8Q0 0 .8 0zM39.7 7.2a2.7 2.7 0 1 0-5.4 0a2.7 2.7 0 1 0 5.4 0z"/>
+    </symbol>
+  </defs>
+</svg>

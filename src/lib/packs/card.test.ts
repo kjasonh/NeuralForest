@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Tag } from '@/lib/documents/types'
-import { chipsOf, excerptBlocks } from './card'
+import { CARD, chipsOf, excerptBlocks, FACE, PANEL, pictureSpot, RIM, WINDOW } from './card'
 
 const tags = (...names: string[]): Tag[] => names.map((name) => ({ name, source: 'ai' }))
 
@@ -30,5 +30,25 @@ describe('카드의 본문', () => {
       { kind: 'item', text: '둘' },
       { kind: 'text', text: '끝' },
     ])
+  })
+})
+
+describe('카드의 칸', () => {
+  it('제목 판, 내용 칸, 설명 판이 겹치지 않고 카드를 채운다', () => {
+    const gap = 6
+    expect(PANEL.left).toBeGreaterThan(RIM)
+    expect(PANEL.left + PANEL.top + gap).toBe(WINDOW.top)
+    expect(WINDOW.top + WINDOW.height + gap + PANEL.low + PANEL.left).toBe(CARD.height)
+    expect(2 * PANEL.left + PANEL.width).toBe(CARD.width)
+  })
+
+  it('세로 쪽은 카드 폭을 채우고, 가로 쪽은 잘리지 않고 두 판 사이에 놓인다', () => {
+    const tall = pictureSpot(1.414)
+    expect(tall.left + tall.width).toBeGreaterThanOrEqual(FACE.width)
+    const wide = pictureSpot(0.5625)
+    expect([wide.left, wide.width]).toEqual([0, FACE.width])
+    const above = FACE.top + wide.top - WINDOW.top
+    expect(above).toBeGreaterThan(0)
+    expect(above * 2 + wide.width * 0.5625).toBeCloseTo(WINDOW.height)
   })
 })
