@@ -291,13 +291,6 @@ export function tiers(scores: ReadonlyMap<string, number>): Map<string, Tier> {
   return result
 }
 
-export interface PackTie {
-  a: string
-  b: string
-  /** 두 팩에 함께 든 문서 수 */
-  count: number
-}
-
 export interface PackModel {
   /** 카드팩 이름 → 든 문서. 큰 팩에 든 것만 있습니다. */
   packs: Map<string, Doc[]>
@@ -307,7 +300,6 @@ export interface PackModel {
   boxes: PackBox[]
   /** 문서 번호 → 화면에 쓸 대표 팩. 팩에 없는 문서는 없습니다. */
   homes: Map<string, Home>
-  ties: PackTie[]
   loose: Doc[]
 }
 
@@ -332,14 +324,5 @@ export function buildPackModel(docs: Doc[], saved: BigPack[]): PackModel {
     else homes.set(doc.id, doc.home && mine.includes(doc.home.name) ? doc.home : { name: mine[0], why: 'one' })
   }
 
-  const ties: PackTie[] = []
-  const links = tagLinks(docs, packs)
-  const names = [...links.keys()]
-  names.forEach((a, i) => {
-    for (const b of names.slice(i + 1)) {
-      const count = links.get(a)!.get(b)
-      if (count) ties.push({ a, b, count })
-    }
-  })
-  return { packs, groups, groupOf, boxes: boxesOf(groups), homes, ties, loose }
+  return { packs, groups, groupOf, boxes: boxesOf(groups), homes, loose }
 }

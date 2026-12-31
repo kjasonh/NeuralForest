@@ -4,7 +4,7 @@ import { CardFace, cardLabel, frameStyle, type CardLook } from '@/components/Car
 import type { Doc } from '@/lib/documents/types'
 import { CARD } from '@/lib/packs/card'
 import { cardKey, MAX_LOOSE } from '@/lib/packs/layout'
-import type { PackBox } from '@/lib/packs/shelf'
+import { starsOf, type PackBox } from '@/lib/packs/shelf'
 import { cn } from '@/lib/utils'
 
 const COLUMN = 405
@@ -14,8 +14,8 @@ const HEAD = 34
 const BOARD = 14
 /** 팩에 없는 문서의 카드 크기 */
 const SMALL = 0.36
-/** 마우스를 올렸을 때 이어 보여 줄 큰 팩의 수 */
-const MAX_ARCS = 4
+/** 마우스를 올렸을 때 밝게 남길, 이어진 큰 팩의 수 */
+const MAX_LINKED = 4
 
 export const pressKeys = (run: () => void) => (event: KeyboardEvent) => {
   if (event.key !== 'Enter' && event.key !== ' ') return
@@ -46,19 +46,14 @@ export function Shelf({ boxes, lookOf, ties, loose, looks, matched, width, scrol
   const [hover, setHover] = useState<string | null>(null)
   const columns = width >= 1560 ? 4 : width >= 760 ? 3 : 2
 
-  const { rows, places, wide, tall } = useMemo(() => {
-    const wide = columns * COLUMN + EDGE * 2
-    const places = new Map<string, { x: number; y: number; row: number }>()
+  const wide = columns * COLUMN + EDGE * 2
+  const rows = useMemo(() => {
     const rows: { boxes: PackBox[]; height: number }[] = []
-    let tall = 0
     for (let i = 0; i < boxes.length; i += columns) {
       const row = boxes.slice(i, i + columns)
-      const height = HEAD + Math.max(...row.map((b) => boxHeight(b.tags.length))) + BOARD
-      row.forEach((b, j) => places.set(b.id, { x: EDGE + COLUMN * (j + 0.5), y: tall + height - BOARD - 31, row: rows.length }))
-      rows.push({ boxes: row, height })
-      tall += height
+      rows.push({ boxes: row, height: HEAD + Math.max(...row.map((b) => boxHeight(b.tags.length))) + BOARD })
     }
-    return { rows, places, wide, tall }
+    return rows
   }, [boxes, columns])
 
   useLayoutEffect(() => {
@@ -67,18 +62,8 @@ export function Shelf({ boxes, lookOf, ties, loose, looks, matched, width, scrol
 
   // 이어진 큰 팩은 마우스나 초점이 있을 때만 드러냅니다.
   const from = boxes.find((b) => b.id === hover)
-  const linked = from ? [...(ties.get(from.group.id) ?? [])].sort((a, b) => b[1] - a[1]).slice(0, MAX_ARCS) : []
-  const lit = from && linked.length > 0 ? new Set([from.group.id, ...linked.map(([id]) => id)]) : null
-  const arcs = linked.map(([id, count]) => {
-    const p = places.get(from!.id)!
-    const near = boxes
-      .filter((b) => b.group.id === id)
-      .map((b) => places.get(b.id)!)
-      .reduce((a, b) => (Math.hypot(a.x - p.x, a.y - p.y) <= Math.hypot(b.x - p.x, b.y - p.y) ? a : b))
-    const bend = near.row === p.row ? 58 : 0
-    const d = `M${p.x} ${p.y}Q${(p.x + near.x) / 2 + (bend ? 0 : 30)} ${(p.y + near.y) / 2 + bend} ${near.x} ${near.y}`
-    return <path key={id} d={d} strokeWidth={2 + Math.min(count, 10) * 0.6} />
-  })
+  const stars = useMemo(() => starsOf(ties, new Set(boxes.map((b) => b.group.id)).size), [ties, boxes])
+  const linked = new Map(from && [...(ties.get(from.group.id) ?? [])].sort((a, b) => b[1] - a[1]).slice(0, MAX_LINKED))
 
   const shown = loose.length > MAX_LOOSE ? loose.slice(0, MAX_LOOSE - 1) : loose
   const cardSize = { width: CARD.width * SMALL, height: CARD.height * SMALL }
@@ -95,12 +80,7 @@ export function Shelf({ boxes, lookOf, ties, loose, looks, matched, width, scrol
       }}
       className="thin-scroll absolute inset-0 overflow-x-hidden overflow-y-auto pt-9"
     >
-      <div className="relative mx-auto" style={{ maxWidth: wide * 1.25 }}>
-        <svg aria-hidden viewBox={`0 0 ${wide} ${tall}`} className="pointer-events-none absolute inset-0 w-full">
-          <g fill="none" stroke="var(--tie)" strokeLinecap="round" opacity=".85">
-            {arcs}
-          </g>
-        </svg>
+      <div className="mx-auto" style={{ maxWidth: wide * 1.25 }}>
         {rows.map((row, r) => (
           <svg
             key={r}
@@ -119,7 +99,9 @@ export function Shelf({ boxes, lookOf, ties, loose, looks, matched, width, scrol
                 look={lookOf(box)}
                 x={EDGE + COLUMN * (i + 0.5)}
                 y={row.height - BOARD}
-                dim={lit !== null && !lit.has(box.group.id)}
+                stars={box.no === 1 ? (stars.get(box.group.id) ?? 0) : 0}
+                shared={linked.get(box.group.id) ?? null}
+                dim={linked.size > 0 && box.group.id !== from!.group.id && !linked.has(box.group.id)}
                 onEnter={enter}
                 onLeave={leave}
                 onOpen={onOpenBox}
@@ -178,13 +160,17 @@ interface ShelfBoxProps {
   look: BoxLook
   x: number
   y: number
+  /** 붙일 별의 수 */
+  stars: number
+  /** 마우스를 올린 상자와 함께 든 문서 수 */
+  shared: number | null
   dim: boolean
   onEnter: (id: string) => void
   onLeave: () => void
   onOpen: (box: PackBox) => void
 }
 
-const ShelfBox = memo(function ShelfBox({ box, look, x, y, dim, onEnter, onLeave, onOpen }: ShelfBoxProps) {
+const ShelfBox = memo(function ShelfBox({ box, look, x, y, stars, shared, dim, onEnter, onLeave, onOpen }: ShelfBoxProps) {
   const height = boxHeight(look.covers.length)
   const open = () => onOpen(box)
   return (
@@ -192,7 +178,7 @@ const ShelfBox = memo(function ShelfBox({ box, look, x, y, dim, onEnter, onLeave
       role="button"
       tabIndex={0}
       data-k={`b:${box.id}`}
-      aria-label={`상자 ${look.name}${look.of > 1 ? ` ${look.no}번` : ''} 열기, 카드팩 ${look.covers.length}개, 문서 ${look.docs}개`}
+      aria-label={`상자 ${look.name}${look.of > 1 ? ` ${look.no}번` : ''} 열기, 카드팩 ${look.covers.length}개, 문서 ${look.docs}개${stars > 0 ? `, 별 ${stars}개` : ''}`}
       transform={`translate(${x} ${y})`}
       className="pack-unit"
       opacity={dim ? 0.32 : 1}
@@ -204,7 +190,10 @@ const ShelfBox = memo(function ShelfBox({ box, look, x, y, dim, onEnter, onLeave
       onKeyDown={pressKeys(open)}
     >
       <rect className="pack-ring" x={-BOX_WIDTH / 2 - 3} y={-height - 4} width={BOX_WIDTH + 6} height={height + 4} rx="10" fill="transparent" />
-      <Box {...look} />
+      <Box {...look} note={shared === null ? undefined : `겹치는 문서 ${shared}개`} />
+      {Array.from({ length: stars }, (_, i) => (
+        <use key={i} href="#star-sticker" x={-144 + i * 30} y={-height - 2} />
+      ))}
     </g>
   )
 })

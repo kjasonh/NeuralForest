@@ -25,13 +25,15 @@ export interface BoxLook {
   of: number
   docs: number
   covers: CoverLook[]
+  /** 카드팩과 문서 수 대신 적을 말 */
+  note?: string
 }
 
 /** 상자에 적을 이름의 폭입니다. 번호가 있으면 그만큼 좁습니다. */
 export const nameRoom = (of: number) => BOX_WIDTH - 40 - (of > 1 ? of * 27 + 8 : 0)
 export const NAME_SIZE = 17
 
-export function BoxFront({ color, name, no, of, docs, covers }: BoxLook) {
+export function BoxFront({ color, name, no, of, docs, covers, note }: BoxLook) {
   return (
     <>
       <rect x={-BOX_WIDTH / 2} y={-LIP} width={BOX_WIDTH} height={LIP} rx="7" fill={paint(color)} />
@@ -39,8 +41,8 @@ export function BoxFront({ color, name, no, of, docs, covers }: BoxLook) {
       <text x={-BOX_WIDTH / 2 + 20} y="-32" fontSize={NAME_SIZE} fontWeight="700" fill="var(--text)">
         {clipText(name, nameRoom(of), NAME_SIZE)}
       </text>
-      <text x={-BOX_WIDTH / 2 + 20} y="-13" fontSize="12" fill="var(--text)" opacity=".8">
-        카드팩 {covers.length} · 문서 {docs}
+      <text x={-BOX_WIDTH / 2 + 20} y="-13" fontSize="12" fontWeight={note ? 700 : 400} fill="var(--text)" opacity={note ? 1 : 0.8}>
+        {note ?? `카드팩 ${covers.length} · 문서 ${docs}`}
       </text>
       {of > 1 && <Numbers color={color} no={no} of={of} />}
     </>

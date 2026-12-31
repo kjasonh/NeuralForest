@@ -81,6 +81,14 @@ export function PackDefs() {
             d={`M1.2 63V29C1.2 20.5 0 18.5 0 13V.8Q0 0 .8 0H66L67.5 2.9L69 0H73.2Q74 0 74 .8V13C74 18.5 72.8 20.5 72.8 29V63M0 13H74${HOLE}`}
           />
         </symbol>
+        {/* 다른 상자와 많이 겹치는 상자에 붙이는 별 스티커 */}
+        <symbol id="star-sticker" overflow="visible">
+          <circle cy=".9" r="16" fill="#2b171c" opacity=".16" />
+          <circle r="16" fill="#fff" />
+          <circle r="14.2" fill="#c4476a" />
+          <circle r="12.4" fill="none" stroke="#fffaf7" strokeWidth=".55" opacity=".55" />
+          <path d="M0 -7.90L2.41 -3.32L7.51 -2.44L3.90 1.27L4.64 6.39L0 4.10L-4.64 6.39L-3.90 1.27L-7.51 -2.44L-2.41 -3.32z" transform="translate(0 .55)" fill="#fffaf7" stroke="#fffaf7" strokeWidth="1.9" strokeLinejoin="round" />
+        </symbol>
       </defs>
       {/* 처음 여는 상자에서 나무가 늦게 뜨지 않게 미리 받아 둡니다. */}
       <use href={`${TREES}#tree-round-1-1`} />

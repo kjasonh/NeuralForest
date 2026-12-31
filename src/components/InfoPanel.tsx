@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { Trash2, X } from 'lucide-react'
+import { Maximize, Trash2, X } from 'lucide-react'
 import { Crown, typeLabel } from '@/components/Card'
 import { Button } from '@/components/ui/button'
 import { TagChip } from '@/components/TagChip'
@@ -40,6 +40,25 @@ export interface PackInfo {
   packs: string[]
   home?: string
   why?: HomeWhy
+}
+
+/** PDF를 화면 가득 보여 줍니다. Esc를 누르면 돌아옵니다. 크롬의 발표 기능은 화면 안에 넣은 PDF에서는 꺼져 있습니다. */
+async function fillScreen(button: HTMLButtonElement) {
+  const view = button.closest('[role=dialog]')?.querySelector<HTMLElement>('[data-pdf]')
+  if (!view) return
+  try {
+    await view.requestFullscreen()
+  } catch {
+    return
+  }
+  // 화살표와 Page Down으로 바로 넘길 수 있게 PDF에 초점을 줍니다.
+  view.querySelector('iframe')?.focus()
+  const onChange = () => {
+    if (document.fullscreenElement) return
+    document.removeEventListener('fullscreenchange', onChange)
+    button.focus({ preventScroll: true })
+  }
+  document.addEventListener('fullscreenchange', onChange)
 }
 
 interface Props {
@@ -92,6 +111,17 @@ export function InfoPanel({
       <section className="border-b border-line p-4">
         <div className="mb-3 flex items-center justify-between">
           <h3 className="text-[13px] font-semibold">문서 정보</h3>
+          {doc.type === 'pdf' && (
+            <button
+              type="button"
+              onClick={(event) => void fillScreen(event.currentTarget)}
+              aria-label="전체화면으로 보기"
+              title="전체화면으로 보기"
+              className="mr-2 ml-auto grid size-8 place-items-center rounded-full bg-hover text-text hover:bg-line"
+            >
+              <Maximize className="size-4" aria-hidden />
+            </button>
+          )}
           <button
             type="button"
             data-close
