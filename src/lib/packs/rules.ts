@@ -5,7 +5,7 @@ import type { BigPack, Home, TagGroup, Tier } from './types'
 
 /*
  * 카드팩, 큰 팩, 대표 팩, 카드 등급의 계산 규칙입니다. AI를 부르지 않습니다.
- * 기준은 docs/new_design의 디자인 명세서 9장입니다.
+ * 기준은 docs/design/card-pack-spec.md의 9장입니다.
  */
 
 /** 이만큼 좋아질 때만 큰 팩을 다시 묶습니다. 문서를 넣을 때마다 묶음이 바뀌지 않게 합니다. */
