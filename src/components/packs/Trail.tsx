@@ -83,7 +83,7 @@ export function Trail({ model, nav, name, docs, found, raised, showAll, onNav, o
         모든 상자
       </button>
       {slash}
-      {nav.loose && <span className="px-2 font-semibold">팩에 없는 문서</span>}
+      {nav.loose && <span className="px-2 font-semibold">무색 카드</span>}
       {group && naming && (
         <form
           onSubmit={save}

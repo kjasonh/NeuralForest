@@ -177,6 +177,8 @@ export function DocumentSheet({
         edge.height = `${h}px`
         edge.padding = `${RIM * s}px`
         edge.borderRadius = `${round}px`
+        edge.setProperty('--card-line-width', `${(PANEL.left - RIM) * s}px`)
+        edge.setProperty('--card-line-round', `${Math.max(round - RIM * s, 0)}px`)
       }
 
       side.current!.style.opacity = String(clamp((q - 0.42) / 0.45, 0, 1))
@@ -304,7 +306,10 @@ export function DocumentSheet({
           <div ref={low} aria-hidden className={piece} style={{ width: PANEL.width, height: PANEL.low }}>
             <CardBottom {...look} here={here} />
           </div>
-          <div ref={rim} aria-hidden className="card-rim pointer-events-none absolute top-0 left-0" style={frameStyle(look.tier)} />
+          <div ref={rim} aria-hidden className="pointer-events-none absolute top-0 left-0">
+            <div className="card-rim absolute inset-0 rounded-[inherit] p-[inherit]" style={frameStyle(look.tier)} />
+            <div className="card-line size-full rounded-(--card-line-round)" />
+          </div>
           <span tabIndex={0} onFocus={() => wrap(false)} />
         </div>
       </section>
